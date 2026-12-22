@@ -1,0 +1,87 @@
+[workspace]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/praveldev/orm"
+
+[workspace.dependencies]
+pravel = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
+pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
+pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.1.0" }
+pravel-orm = { path = ".", version = "=0.1.0" }
+# The database layer of `pravel-orm`; its types are part of that crate's API. Databases and TLS are cargo features there.
+sea-orm = { version = "2.0.4", default-features = false, features = ["runtime-tokio", "sqlx-dep"] }
+serde = "1"
+serde_json = "1"
+# The pool under SeaORM, for plain SQL through `pravel-orm`.
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio"] }
+tokio = "1.55"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+
+[package]
+name = "pravel-orm"
+description = "Databases for pravel through SeaORM, the counterpart of @nestjs/typeorm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["orm", "database", "sea-orm", "sql", "nestjs"]
+categories = ["database", "web-programming"]
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# No database is on by default: choose them in the application, `pravel add pravel-orm -F postgres,tls`.
+[features]
+postgres = ["sea-orm/sqlx-postgres", "sqlx/postgres"]
+mysql = ["sea-orm/sqlx-mysql", "sqlx/mysql"]
+sqlite = ["sea-orm/sqlx-sqlite", "sea-orm/sqlite-use-returning-for-3_35", "sqlx/sqlite"]
+# TLS with `ring` and the certificates of the system, as `pravel-terminus` does.
+tls = ["sqlx/tls-rustls-ring-native-roots"]
+
+[dependencies]
+pravel.workspace = true
+sea-orm.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+tracing.workspace = true
+# Decodes the user and the password of a URL as sqlx does; `url` depends on it too.
+percent-encoding = "2"
+# The check of the URL before sqlx sees it, so that no error quotes it.
+url = "2"
+
+[dev-dependencies]
+# The tests run on SQLite in memory, also under `cargo test --workspace`.
+pravel-orm = { workspace = true, features = ["sqlite"] }
+pravel = { workspace = true, features = ["microservices"] }
+pravel-testing = { workspace = true, features = ["microservices"] }
+# For the health check with `Database::ping`.
+pravel-terminus.workspace = true
+# The derives of the entities of the tests and of the doctests.
+sea-orm = { workspace = true, features = ["macros", "mock"] }
+# The migrations of SeaORM, as an application gives them to `migrations_run`. Without its command line.
+sea-orm-migration = { version = "2.0.4", default-features = false }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
+tracing-subscriber.workspace = true

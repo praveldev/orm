@@ -1,0 +1,188 @@
+//! Mistakes that must not compile (OR-X1, X2 and X4 to X6 of the spec), as doctests.
+//!
+//! Each block is the valid program below with one mistake:
+//!
+//! ```
+//! use pravel::{ModuleOptions, prelude::*};
+//! use pravel_orm::{Database, OrmModule, OrmOptions, Repository};
+//! use user::Entity as User;
+//!
+//! mod user {
+//!     use sea_orm::entity::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//! impl ModuleOptions for MainDb {
+//!     type Options = OrmOptions;
+//!     type Imports = ();
+//!     async fn create((): ()) -> Result<OrmOptions> { Ok(OrmOptions::new("sqlite::memory:")) }
+//! }
+//! pub struct ReportsDb;
+//!
+//! #[injectable]
+//! impl UsersService {
+//!     fn constructor(users: Repository<User, MainDb>);
+//! }
+//!
+//! #[module(imports = [OrmModule<MainDb>], providers = [UsersService, Repository<User, MainDb>])]
+//! struct UsersModule;
+//!
+//! async fn use_them(users: Repository<User, MainDb>, db: Database<MainDb>, user: user::Model) -> Result<()> {
+//!     let tx = db.begin().await?;
+//!     users.with_transaction(&tx).find().await?;
+//!     users.update(sea_orm::IntoActiveModel::into_active_model(user)).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X1: a repository that is not listed in `providers`.
+//!
+//! ```compile_fail,E0277
+//! use pravel::{ModuleOptions, prelude::*};
+//! use pravel_orm::{OrmModule, OrmOptions, Repository};
+//! use user::Entity as User;
+//!
+//! mod user {
+//!     use sea_orm::entity::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//! impl ModuleOptions for MainDb {
+//!     type Options = OrmOptions;
+//!     type Imports = ();
+//!     async fn create((): ()) -> Result<OrmOptions> { Ok(OrmOptions::new("sqlite::memory:")) }
+//! }
+//!
+//! #[injectable]
+//! impl UsersService {
+//!     fn constructor(users: Repository<User, MainDb>);
+//! }
+//!
+//! #[module(imports = [OrmModule<MainDb>], providers = [UsersService])]
+//! struct UsersModule;
+//! # fn main() {}
+//! ```
+//!
+//! OR-X2: a repository in a module that does not import the database.
+//!
+//! ```compile_fail,E0277
+//! use pravel::{ModuleOptions, prelude::*};
+//! use pravel_orm::{OrmOptions, Repository};
+//! use user::Entity as User;
+//!
+//! mod user {
+//!     use sea_orm::entity::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//! impl ModuleOptions for MainDb {
+//!     type Options = OrmOptions;
+//!     type Imports = ();
+//!     async fn create((): ()) -> Result<OrmOptions> { Ok(OrmOptions::new("sqlite::memory:")) }
+//! }
+//!
+//! #[module(providers = [Repository<User, MainDb>])]
+//! struct UsersModule;
+//! # fn main() {}
+//! ```
+//!
+//! OR-X4: a transaction of another database.
+//!
+//! ```compile_fail,E0308
+//! use pravel::prelude::*;
+//! use pravel_orm::{Database, Repository};
+//! use user::Entity as User;
+//!
+//! mod user {
+//!     use sea_orm::entity::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//! pub struct ReportsDb;
+//!
+//! async fn use_them(users: Repository<User, MainDb>, reports: Database<ReportsDb>) -> Result<()> {
+//!     let tx = reports.begin().await?;
+//!     users.with_transaction(&tx).find().await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X5: `update` with a model, which SeaORM would answer with success without writing anything.
+//!
+//! ```compile_fail,E0308
+//! use pravel::prelude::*;
+//! use pravel_orm::Repository;
+//! use user::Entity as User;
+//!
+//! mod user {
+//!     use sea_orm::entity::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! async fn use_them(users: Repository<User, MainDb>, user: user::Model) -> Result<()> {
+//!     users.update(user).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X6: the model in place of the entity.
+//!
+//! ```compile_fail,E0277
+//! use pravel::{ModuleOptions, prelude::*};
+//! use pravel_orm::{OrmModule, OrmOptions, Repository};
+//!
+//! mod user {
+//!     use sea_orm::entity::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//! impl ModuleOptions for MainDb {
+//!     type Options = OrmOptions;
+//!     type Imports = ();
+//!     async fn create((): ()) -> Result<OrmOptions> { Ok(OrmOptions::new("sqlite::memory:")) }
+//! }
+//!
+//! #[module(imports = [OrmModule<MainDb>], providers = [Repository<user::Model, MainDb>])]
+//! struct UsersModule;
+//! # fn main() {}
+//! ```
