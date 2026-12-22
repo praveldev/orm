@@ -10,7 +10,7 @@ description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/
 No database is on by default. `sea-orm` is needed for the entity derives.
 
 ```toml
-pravel-orm = { git = "https://github.com/praveldev/orm", features = ["postgres", "tls"] }
+pravel-orm = { version = "0.1.0", features = ["postgres", "tls"] }
 sea-orm = { version = "2", features = ["macros"] }
 ```
 

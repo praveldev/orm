@@ -1,4 +1,4 @@
-![Pravel ORM: PostgreSQL, MySQL and SQLite through SeaORM](assets/banner.png)
+![Pravel ORM: PostgreSQL, MySQL and SQLite through SeaORM](https://raw.githubusercontent.com/praveldev/orm/main/assets/banner.png)
 
 # Pravel ORM
 
@@ -6,12 +6,12 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-> **Status: in development and not ready for production.** `pravel-orm` is an extension of [Pravel](https://github.com/praveldev/pravel), a Rust framework with the structure of NestJS. It is not on crates.io, and its API may change before 1.0.
+> **Status: in development and not ready for production.** `pravel-orm` is an extension of [Pravel](https://github.com/praveldev/pravel), a Rust framework with the structure of NestJS. Its API may change before 1.0.
 
 `pravel-orm` is the counterpart of `@nestjs/typeorm`, on [SeaORM](https://www.sea-ql.org/SeaORM/). Every Rust block on this page is a doctest, on SQLite in memory. The crate is also tested with PostgreSQL 17. **It has never been run against MySQL.**
 
 ```toml
-pravel-orm = { git = "https://github.com/praveldev/orm", features = ["postgres", "tls"] }
+pravel-orm = { version = "0.1.0", features = ["postgres", "tls"] }
 sea-orm = { version = "2", features = ["macros"] }
 ```
 
