@@ -12,7 +12,7 @@ repository = "https://github.com/praveldev/orm"
 pravel = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
 pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
 pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.1.0" }
-pravel-orm = { path = ".", version = "=0.1.0" }
+pravel-orm = { path = "." }
 # The database layer of `pravel-orm`; its types are part of that crate's API. Databases and TLS are cargo features there.
 sea-orm = { version = "2.0.4", default-features = false, features = ["runtime-tokio", "sqlx-dep"] }
 serde = "1"
