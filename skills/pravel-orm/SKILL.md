@@ -7,11 +7,12 @@ description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/
 
 ## Install
 
-No database is on by default. `sea-orm` is needed for the entity derives.
+This is for the next version: the published 0.1.0 does not have the prelude or these features, and there the application also declares `sea-orm = { version = "2", features = ["macros"] }` and imports from `sea_orm`.
+
+No database is on by default. Do not add `sea-orm`: the derives of an entity need the name `sea_orm` in scope, which `use pravel_orm::prelude::*;` brings (in each `mod` that derives one); for a SeaORM feature that is not forwarded, declaring `sea-orm` 2.x yourself still works.
 
 ```toml
 pravel-orm = { version = "0.1.0", features = ["postgres", "tls"] }
-sea-orm = { version = "2", features = ["macros"] }
 ```
 
 Or `pravel add pravel-orm -F postgres,tls`. Testing also needs `pravel-testing`.
@@ -20,18 +21,20 @@ Or `pravel add pravel-orm -F postgres,tls`. Testing also needs `pravel-testing`.
 |---|---|
 | `postgres`, `mysql`, `sqlite` | the driver (choose at least one) |
 | `tls` | encrypted connections |
+| `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal`, `with-bigdecimal` | column types of SeaORM; for serde on them, `with-json` too |
+| `mock` | `MockDatabase`, for tests |
 
 ## Minimal example
 
 ```rust
 use pravel::prelude::*;
 use pravel_orm::{Database, OrmExceptionFilter, OrmModule, OrmOptions, Repository};
-use sea_orm::{ConnectionTrait, Set};
+use pravel_orm::prelude::*;
 use user::Entity as User;
 
 /// The table of users.
 mod user {
-    use sea_orm::entity::prelude::*;
+    use pravel_orm::prelude::*;
 
     /// One user.
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -110,10 +113,10 @@ Repository: `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(
 
 | Task | Code |
 |---|---|
-| Filter | `find_by(user::Column::Name.eq("Ada"))` with `use sea_orm::ColumnTrait;` |
+| Filter | `find_by(user::Column::Name.eq("Ada"))` (`ColumnTrait` is in the prelude) |
 | 404 when absent | `find_one_by_id(id).await?.ok_or_else(\|\| NotFoundException::new(""))?` |
-| Update | `let mut m = model.into_active_model(); m.name = Set(name); users.update(m).await?` (`use sea_orm::IntoActiveModel;`) |
-| Any other query | SeaORM: `User::find()...all(users.connection())` |
+| Update | `let mut m = model.into_active_model(); m.name = Set(name); users.update(m).await?` (both names are in the prelude) |
+| Any other query | SeaORM: `User::find()...all(users.connection())`; other traits from `pravel_orm::sea_orm`, as `QueryOrder` |
 | Manual transaction | `let tx = db.begin().await?; ... tx.commit().await?;`; `begin_with(options)` for isolation |
 | Raw sqlx pool | `db.postgres_pool()?`, `mysql_pool()?`, `sqlite_pool()?` |
 | Health check | `db.ping()` |
@@ -128,6 +131,7 @@ Repository: `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(
 - `transaction` commits on `Ok`, rolls back on `Err`; a dropped transaction rolls back.
 - `update` takes an active model; only `Set` fields are written.
 - Each module lists its `Repository<Entity, Marker>` in `providers` and imports `OrmModule<Marker>`.
+- `Value` is in both `pravel::prelude` and `pravel_orm::prelude`: a file that imports both and uses the name also needs `use pravel::Value;` or `use pravel_orm::sea_orm::Value;`.
 - One marker per database. Percent-encode `/`, `#`, `@` in passwords.
 - No `synchronize`: only migrations change tables. All nodes run `migrations_run`; give `sea-orm-migration` a lock or migrate from the deployment.
 - The crate has never been run against MySQL.
@@ -145,7 +149,7 @@ let module = Test::create_testing_module::<AppModule>()
     .await?;
 ```
 
-Create the tables first. `Database::from_connection(conn)` also accepts a SeaORM `MockDatabase` connection.
+Create the tables first. `Database::from_connection(conn)` also accepts a SeaORM `MockDatabase` connection (feature `mock`, `use pravel_orm::sea_orm::{DbBackend, MockDatabase};`).
 
 ## Do not
 

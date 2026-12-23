@@ -19,6 +19,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 cargo test --workspace --all-features
+cargo test -p pravel-orm-consumer
 ```
 
 The tests that need a real PostgreSQL server are ignored by default. Give them one of their own, because they delete data and close connections:

@@ -1,6 +1,6 @@
-//! Mistakes that must not compile (OR-X1, X2 and X4 to X6 of the spec), as doctests.
+//! Mistakes that must not compile (OR-X1, X2, X4 to X6 and X13 of the spec), as doctests.
 //!
-//! Each block is the valid program below with one mistake:
+//! Each block is the valid program below with one mistake, but for OR-X13, which has its own:
 //!
 //! ```
 //! use pravel::{ModuleOptions, prelude::*};
@@ -184,5 +184,28 @@
 //!
 //! #[module(imports = [OrmModule<MainDb>], providers = [Repository<user::Model, MainDb>])]
 //! struct UsersModule;
+//! # fn main() {}
+//! ```
+//!
+//! OR-X13: `Value` in a file with both preludes. The name is in each of them, so the file says which one it means:
+//!
+//! ```
+//! use pravel::prelude::*;
+//! use pravel::Value;
+//! use pravel_orm::prelude::*;
+//!
+//! /// Takes a value.
+//! fn take(_: Value) {}
+//! # fn main() {}
+//! ```
+//!
+//! Without the import by name:
+//!
+//! ```compile_fail,E0659
+//! use pravel::prelude::*;
+//! use pravel_orm::prelude::*;
+//!
+//! /// Takes a value.
+//! fn take(_: Value) {}
 //! # fn main() {}
 //! ```

@@ -68,9 +68,8 @@ impl<O: 'static> Database<O> {
     /// future is dropped. Fails when beginning or committing fails.
     ///
     /// ```no_run
-    /// # use pravel_orm::{Database, Repository};
-    /// # use sea_orm::{EntityTrait, entity::prelude::*};
-    /// # mod user { use sea_orm::entity::prelude::*;
+    /// # use pravel_orm::{Database, Repository, prelude::*};
+    /// # mod user { use pravel_orm::prelude::*;
     /// #   #[derive(Clone, Debug, PartialEq, DeriveEntityModel)] #[sea_orm(table_name = "users")]
     /// #   pub struct Model { #[sea_orm(primary_key)] pub id: i64, pub name: String }
     /// #   #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
@@ -81,7 +80,7 @@ impl<O: 'static> Database<O> {
     ///     .transaction(async |tx| {
     ///         users
     ///             .with_transaction(tx)
-    ///             .insert(user::ActiveModel { name: sea_orm::Set("Ada".into()), ..Default::default() })
+    ///             .insert(user::ActiveModel { name: Set("Ada".into()), ..Default::default() })
     ///             .await
     ///     })
     ///     .await?;

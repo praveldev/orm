@@ -117,9 +117,8 @@ where
     /// `Unchanged` fields, and SeaORM then sends no `UPDATE` and reports success. Change the fields that differ:
     ///
     /// ```no_run
-    /// # use pravel_orm::Repository;
-    /// # use sea_orm::{IntoActiveModel, Set};
-    /// # mod user { use sea_orm::entity::prelude::*;
+    /// # use pravel_orm::{Repository, prelude::*};
+    /// # mod user { use pravel_orm::prelude::*;
     /// #   #[derive(Clone, Debug, PartialEq, DeriveEntityModel)] #[sea_orm(table_name = "users")]
     /// #   pub struct Model { #[sea_orm(primary_key)] pub id: i64, pub name: String }
     /// #   #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}

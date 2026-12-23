@@ -1,5 +1,7 @@
 [workspace]
 resolver = "3"
+# The package of this file is a member too. The consumer is an application without `sea-orm` in its manifest.
+members = ["tests/consumer"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,8 +15,9 @@ pravel = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
 pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
 pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.1.0" }
 pravel-orm = { path = "." }
-# The database layer of `pravel-orm`; its types are part of that crate's API. Databases and TLS are cargo features there.
-sea-orm = { version = "2.0.4", default-features = false, features = ["runtime-tokio", "sqlx-dep"] }
+# The database layer of `pravel-orm`; its types are part of that crate's API. Databases, TLS and types of columns are
+# cargo features there. `macros` is always on: without it no entity can be derived.
+sea-orm = { version = "2.0.4", default-features = false, features = ["macros", "runtime-tokio", "sqlx-dep"] }
 serde = "1"
 serde_json = "1"
 # The pool under SeaORM, for plain SQL through `pravel-orm`.
@@ -58,6 +61,15 @@ mysql = ["sea-orm/sqlx-mysql", "sqlx/mysql"]
 sqlite = ["sea-orm/sqlx-sqlite", "sea-orm/sqlite-use-returning-for-3_35", "sqlx/sqlite"]
 # TLS with `ring` and the certificates of the system, as `pravel-terminus` does.
 tls = ["sqlx/tls-rustls-ring-native-roots"]
+# Types of columns.
+with-chrono = ["sea-orm/with-chrono"]
+with-time = ["sea-orm/with-time"]
+with-uuid = ["sea-orm/with-uuid"]
+with-json = ["sea-orm/with-json"]
+with-rust_decimal = ["sea-orm/with-rust_decimal"]
+with-bigdecimal = ["sea-orm/with-bigdecimal"]
+# `MockDatabase`, for tests.
+mock = ["sea-orm/mock"]
 
 [dependencies]
 pravel.workspace = true
@@ -77,8 +89,8 @@ pravel = { workspace = true, features = ["microservices"] }
 pravel-testing = { workspace = true, features = ["microservices"] }
 # For the health check with `Database::ping`.
 pravel-terminus.workspace = true
-# The derives of the entities of the tests and of the doctests.
-sea-orm = { workspace = true, features = ["macros", "mock"] }
+# `MockDatabase` for the tests.
+sea-orm = { workspace = true, features = ["mock"] }
 # The migrations of SeaORM, as an application gives them to `migrations_run`. Without its command line.
 sea-orm-migration = { version = "2.0.4", default-features = false }
 serde = { workspace = true, features = ["derive"] }

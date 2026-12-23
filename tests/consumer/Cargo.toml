@@ -1,0 +1,17 @@
+# An application that uses `pravel-orm`, to test that it needs nothing else for SeaORM.
+[package]
+name = "pravel-orm-consumer"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# Never add `sea-orm` here: the derives of entities must work without it, which only a crate that does not depend on
+# it can show.
+# Dev-dependencies, as the library of this package is empty.
+[dev-dependencies]
+pravel.workspace = true
+pravel-orm = { workspace = true, features = ["sqlite"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

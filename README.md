@@ -12,16 +12,19 @@
 
 ```toml
 pravel-orm = { version = "0.1.0", features = ["postgres", "tls"] }
-sea-orm = { version = "2", features = ["macros"] }
 ```
 
-No database is on by default: choose `postgres`, `mysql` or `sqlite`, and `tls` for encrypted connections. **For a database on another machine, write `?sslmode=verify-full`** in the URL of PostgreSQL (`ssl-mode=verify_identity` for MySQL): without it the driver may connect without checking who answers.
+This is for the next version: the published 0.1.0 does not have the prelude or these features, and there the application also declares `sea-orm = { version = "2", features = ["macros"] }` and imports from `sea_orm`.
+
+No database is on by default: choose `postgres`, `mysql` or `sqlite`, and `tls` for encrypted connections. The other features are those of SeaORM for column types, `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal` and `with-bigdecimal`, and `mock` for `MockDatabase` in tests; none is on by default. A column type implements serde only with `with-json` too. **For a database on another machine, write `?sslmode=verify-full`** in the URL of PostgreSQL (`ssl-mode=verify_identity` for MySQL): without it the driver may connect without checking who answers.
 
 **Inside `transaction`, each repository needs `with_transaction(tx)`.** One without it uses another connection: it does not see the changes, and they are not rolled back. With one connection, as in SQLite, it waits and fails. The compiler cannot see this.
 
 **List `OrmExceptionFilter`.** Without it an error of the database is a 500, and the log has the `Debug` text of the error, which for PostgreSQL holds values of the row.
 
 ## Entities, repositories, a transaction
+
+The application declares no `sea-orm`. The derives of an entity need the name `sea_orm` in scope, which `use pravel_orm::prelude::*;` brings (in each `mod` that derives one); for a SeaORM feature that is not forwarded, declaring `sea-orm` 2.x yourself still works. `Value` is in both `pravel::prelude` and `pravel_orm::prelude`: a file that imports both and uses the name also needs `use pravel::Value;` or `use pravel_orm::sea_orm::Value;`.
 
 NestJS:
 
@@ -46,12 +49,12 @@ pravel:
 ```rust
 use pravel::prelude::*;
 use pravel_orm::{Database, OrmExceptionFilter, OrmModule, OrmOptions, Repository};
-use sea_orm::{ConnectionTrait, Set};
+use pravel_orm::prelude::*;
 use user::Entity as User;
 
 /// The table of users.
 mod user {
-    use sea_orm::entity::prelude::*;
+    use pravel_orm::prelude::*;
 
     /// One user.
     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -127,7 +130,7 @@ Without macros or modules, connect and ask for a repository:
 
 ```rust
 use pravel_orm::{Database, OrmOptions};
-use sea_orm::ConnectionTrait;
+use pravel_orm::sea_orm::ConnectionTrait;
 
 /// Names the database.
 struct MainDb;
@@ -158,7 +161,7 @@ async fn main() -> pravel::Result<()> {
 
 A connection that was idle for a second or more is pinged before a query uses it, so one that the server has closed meanwhile is replaced without an error. A hotter one is used as it is: if the server closed it less than a second after its last use, as at a restart, its next query fails (503 with `OrmExceptionFilter`), and the pool drops it. `connect_options(|options| { options.test_before_acquire(true); })` pings before every query, `test_before_acquire(false)` never, and `test_before_acquire_if_idle_for(..)` sets another threshold.
 
-A repository has `find`, `find_by`, `find_one_by`, `find_one_by_id`, `count`, `count_by`, `insert`, `update`, `delete_by_id` and `delete_by`; everything else is SeaORM, with `repository.connection()`. `Database` also gives the `sqlx` pool (`postgres_pool()` and the others), `ping()` for a [health check](https://github.com/praveldev/terminus) and `begin_with` for an isolation level.
+A repository has `find`, `find_by`, `find_one_by`, `find_one_by_id`, `count`, `count_by`, `insert`, `update`, `delete_by_id` and `delete_by`; everything else is SeaORM, with `repository.connection()`; its other traits come from `pravel_orm::sea_orm`, as in `use pravel_orm::sea_orm::{QueryOrder, QuerySelect};`. `Database` also gives the `sqlx` pool (`postgres_pool()` and the others), `ping()` for a [health check](https://github.com/praveldev/terminus) and `begin_with` for an isolation level.
 
 ## Differences from NestJS
 

@@ -9,8 +9,13 @@
 //! | a filter for `QueryFailedError` | [`OrmExceptionFilter`] |
 //!
 //! No database is on by default: choose them in the application with the cargo features `postgres`, `mysql` and
-//! `sqlite`, and `tls` for encrypted connections. The types of SeaORM and sqlx are part of this API, so the
-//! application adds `sea-orm` too, with the features it needs for its types.
+//! `sqlite`, and `tls` for encrypted connections.
+//!
+//! An application declares `pravel-orm` only. The types of SeaORM and sqlx are part of this API: the file of an
+//! entity starts with `use pravel_orm::prelude::*;`, see [`prelude`], and the rest of SeaORM is at
+//! [`pravel_orm::sea_orm`](sea_orm). The types of columns are cargo features of this crate with the names of
+//! SeaORM: `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal` and `with-bigdecimal`; `mock`
+//! brings `MockDatabase` for tests. None is on by default. A column type implements serde only with `with-json` too.
 //!
 //! Nothing here changes the tables: there is no `synchronize`. Run migrations from the deployment, or with
 //! [`OrmOptions::migrations_run`].
@@ -22,13 +27,12 @@
 //!
 //! ```
 //! use pravel::{ModuleOptions, prelude::*};
-//! use pravel_orm::{OrmExceptionFilter, OrmOptions};
-//! use sea_orm::{ConnectionTrait, IntoActiveModel, Set};
+//! use pravel_orm::{OrmExceptionFilter, OrmOptions, prelude::*};
 //! use account::Entity as Account;
 //! use user::Entity as User;
 //!
 //! mod user {
-//!     use sea_orm::entity::prelude::*;
+//!     use pravel_orm::prelude::*;
 //!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 //!     #[sea_orm(table_name = "users")]
 //!     pub struct Model { #[sea_orm(primary_key)] pub id: i64, pub name: String }
@@ -38,7 +42,7 @@
 //! }
 //!
 //! mod account {
-//!     use sea_orm::entity::prelude::*;
+//!     use pravel_orm::prelude::*;
 //!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 //!     #[sea_orm(table_name = "accounts")]
 //!     pub struct Model { #[sea_orm(primary_key)] pub id: i64, pub user_id: i64 }
@@ -124,6 +128,36 @@ mod module;
 mod options;
 mod repository;
 mod transaction;
+
+/// What the file of an entity needs, and what a service needs to change rows: `use pravel_orm::prelude::*;`. It
+/// corresponds to the imports from `typeorm`, such as `import { Column, Entity } from 'typeorm'`.
+///
+/// It brings the name `sea_orm` into scope, because the derives of SeaORM write paths that start with `sea_orm::`.
+/// [`Value`](sea_orm::Value) is in `pravel::prelude` too, as another type: a file that imports both preludes and uses
+/// the name also needs `use pravel::Value;` or `use pravel_orm::sea_orm::Value;`.
+///
+/// ```
+/// use pravel::prelude::*;
+/// use pravel::Value;
+/// use pravel_orm::prelude::*;
+///
+/// /// Takes the JSON value of `pravel`, not the one of SeaORM.
+/// fn show(value: Value) -> String {
+///     value.to_string()
+/// }
+/// # fn main() {}
+/// ```
+///
+/// [`Database`], [`Repository`] and the rest of this crate are left out, so that an application can give its own
+/// aliases those names. Traits for queries are imported by name: `use pravel_orm::sea_orm::{QueryOrder, QuerySelect};`.
+///
+/// By hand, without the prelude: `use pravel_orm::sea_orm::{self, entity::prelude::*};`. Without `self` the derives
+/// do not compile.
+pub mod prelude {
+    pub use sea_orm;
+    pub use sea_orm::entity::prelude::*;
+    pub use sea_orm::{IntoActiveModel, Set};
+}
 
 pub use database::Database;
 pub use error::OrmError;

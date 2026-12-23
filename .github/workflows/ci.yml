@@ -38,6 +38,8 @@ jobs:
       - run: rustup toolchain install "$PINNED" --profile minimal && rustup default "$PINNED"
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --all-features
+      # Alone: with `--workspace`, the dev-dependencies of `pravel-orm` would turn on features that it forgot.
+      - run: cargo test --locked -p pravel-orm-consumer
 
   no-default-features:
     runs-on: ubuntu-latest

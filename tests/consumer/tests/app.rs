@@ -1,0 +1,135 @@
+//! OR-26 and OR-27: an application without `sea-orm` in its manifest, with the preludes of `pravel` and `pravel-orm`
+//! in one file.
+
+mod entities;
+
+use entities::{
+    post::{self, Entity as Post, Status},
+    tag::{self, Entity as Tag},
+    user::{self, Entity as User},
+};
+use pravel::Value;
+use pravel::{ModuleOptions, prelude::*};
+use pravel_orm::{OrmOptions, prelude::*};
+
+/// The main database.
+pub struct MainDb;
+
+impl ModuleOptions for MainDb {
+    type Options = OrmOptions;
+    type Imports = ();
+
+    /// Returns a database in memory with the tables.
+    async fn create((): ()) -> Result<OrmOptions> {
+        Ok(
+            OrmOptions::new("sqlite::memory:").migrations_run(|db| async move {
+                for statement in [
+                    "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+                    "CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users (id), \
+                     title TEXT NOT NULL, status TEXT NOT NULL)",
+                    "CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
+                ] {
+                    db.execute_unprepared(statement).await?;
+                }
+                Ok(())
+            }),
+        )
+    }
+}
+
+/// The module of the database.
+pub type DatabaseModule = pravel_orm::OrmModule<MainDb>;
+
+/// A repository of the database.
+pub type Repository<E> = pravel_orm::Repository<E, MainDb>;
+
+/// The users and what they write.
+#[injectable]
+impl BlogService {
+    /// Takes the repositories.
+    fn constructor(users: Repository<User>, posts: Repository<Post>, tags: Repository<Tag>);
+
+    /// Inserts a user. Fails when the database does.
+    pub async fn register(&self, name: &str) -> Result<user::Model> {
+        let user = user::ActiveModel {
+            name: Set(name.to_owned()),
+            ..Default::default()
+        };
+        self.users.insert(user).await
+    }
+
+    /// Inserts a draft of `author`. Fails when the database does.
+    pub async fn write(&self, author: &user::Model, title: &str) -> Result<post::Model> {
+        let post = post::ActiveModel {
+            user_id: Set(author.id),
+            title: Set(title.to_owned()),
+            status: Set(Status::Draft),
+            ..Default::default()
+        };
+        self.posts.insert(post).await
+    }
+
+    /// Publishes a post. Fails when the database does.
+    pub async fn publish(&self, post: post::Model) -> Result<post::Model> {
+        let mut post = post.into_active_model();
+        post.status = Set(Status::Published);
+        self.posts.update(post).await
+    }
+
+    /// Returns the posts that readers see. Fails when the database does.
+    pub async fn published(&self) -> Result<Vec<post::Model>> {
+        self.posts
+            .find_by(post::Column::Status.eq(Status::Published))
+            .await
+    }
+
+    /// Returns every post of `author`. Fails when the database does.
+    pub async fn posts_of(&self, author: &user::Model) -> Result<Vec<post::Model>> {
+        Ok(author
+            .find_related(Post)
+            .all(self.users.connection())
+            .await?)
+    }
+
+    /// Returns the author of `post`, or `None`. Fails when the database does.
+    pub async fn author_of(&self, post: &post::Model) -> Result<Option<user::Model>> {
+        Ok(post.find_related(User).one(self.posts.connection()).await?)
+    }
+
+    /// Inserts a tag and returns it as the JSON value of `pravel`. Fails when the database does.
+    pub async fn tag(&self, label: &str) -> Result<Value> {
+        let tag = tag::ActiveModel {
+            label: Set(label.to_owned()),
+            ..Default::default()
+        };
+        Ok(Value::from(self.tags.insert(tag).await?.label))
+    }
+}
+
+/// The module of the blog.
+#[module(
+    imports = [DatabaseModule],
+    providers = [BlogService, Repository<User>, Repository<Post>, Repository<Tag>],
+    exports = [BlogService],
+)]
+pub struct BlogModule;
+
+/// Entities, their relations and an enum work through `pravel-orm` alone, on SQLite in memory.
+#[tokio::test]
+async fn an_application_needs_no_sea_orm_of_its_own() -> Result<()> {
+    let app = Factory::create_application_context::<BlogModule>().await?;
+    let blog = app.get::<BlogService>();
+
+    let ada = blog.register("Ada").await?;
+    let first = blog.write(&ada, "First").await?;
+    let second = blog.write(&ada, "Second").await?;
+    assert_eq!(blog.published().await?, []);
+
+    let first = blog.publish(first).await?;
+    assert_eq!(first.status, Status::Published);
+    assert_eq!(blog.published().await?, std::slice::from_ref(&first));
+    assert_eq!(blog.posts_of(&ada).await?, [first, second.clone()]);
+    assert_eq!(blog.author_of(&second).await?, Some(ada));
+    assert_eq!(blog.tag("rust").await?, Value::from("rust"));
+    Ok(())
+}
