@@ -1,6 +1,6 @@
-//! Mistakes that must not compile (OR-X1, X2, X4 to X6 and X13 of the spec), as doctests.
+//! Mistakes that must not compile (OR-X1, X2, X4 to X6 and X13 to X17 of the spec), as doctests.
 //!
-//! Each block is the valid program below with one mistake, but for OR-X13, which has its own:
+//! Each block is the valid program below with one mistake, but for OR-X13 to X17, which have their own:
 //!
 //! ```
 //! use pravel::{ModuleOptions, prelude::*};
@@ -207,5 +207,112 @@
 //!
 //! /// Takes a value.
 //! fn take(_: Value) {}
+//! # fn main() {}
+//! ```
+//!
+//! Plain SQL, as it compiles:
+//!
+//! ```
+//! use pravel::prelude::*;
+//! use pravel_orm::{Database, prelude::*};
+//!
+//! /// A row by name.
+//! #[derive(FromQueryResult)]
+//! pub struct Name {
+//!     name: String,
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! async fn use_them(db: Database<MainDb>) -> Result<()> {
+//!     let _: Vec<Name> = db.query("SELECT name FROM users WHERE id = ?", [1.into()]).await?;
+//!     let _: Vec<(i64, String)> = db.query_tuples("SELECT id, name FROM users", []).await?;
+//!     db.execute("UPDATE users SET name = ?", ["Ada".into()]).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X14: text made at run time without `AssertSqlSafe`.
+//!
+//! ```compile_fail,E0277
+//! use pravel::prelude::*;
+//! use pravel_orm::{Database, prelude::*};
+//!
+//! /// A row by name.
+//! #[derive(FromQueryResult)]
+//! pub struct Name {
+//!     name: String,
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! async fn use_them(db: Database<MainDb>) -> Result<()> {
+//!     db.execute(format!("DELETE FROM users"), []).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X15: a tuple in `query`, which reads by name.
+//!
+//! ```compile_fail,E0277
+//! use pravel::prelude::*;
+//! use pravel_orm::{Database, prelude::*};
+//!
+//! /// A row by name.
+//! #[derive(FromQueryResult)]
+//! pub struct Name {
+//!     name: String,
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! async fn use_them(db: Database<MainDb>) -> Result<()> {
+//!     db.query::<(i64, String)>("SELECT id, name FROM users", []).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X16: a struct in `query_tuples`, which reads by position.
+//!
+//! ```compile_fail,E0277
+//! use pravel::prelude::*;
+//! use pravel_orm::{Database, prelude::*};
+//!
+//! /// A row by name.
+//! #[derive(FromQueryResult)]
+//! pub struct Name {
+//!     name: String,
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! async fn use_them(db: Database<MainDb>) -> Result<()> {
+//!     db.query_tuples::<Name>("SELECT name FROM users", []).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X17: a parameter without `.into()`.
+//!
+//! ```compile_fail,E0271
+//! use pravel::prelude::*;
+//! use pravel_orm::{Database, prelude::*};
+//!
+//! /// A row by name.
+//! #[derive(FromQueryResult)]
+//! pub struct Name {
+//!     name: String,
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! async fn use_them(db: Database<MainDb>) -> Result<()> {
+//!     db.execute("UPDATE users SET name = ?", ["Ada"]).await?;
+//!     Ok(())
+//! }
 //! # fn main() {}
 //! ```

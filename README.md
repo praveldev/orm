@@ -147,6 +147,108 @@ async fn main() -> pravel::Result<()> {
 }
 ```
 
+## Plain SQL
+
+**Not in 0.1.0:** plain SQL comes with the next release.
+
+Use entities and repositories for simple rows. Use plain SQL for joins, `EXISTS`, `ON CONFLICT` and aggregates. `Database` and `Transaction` both have `query`, `query_one`, `query_tuples`, `query_one_tuple` and `execute`.
+
+NestJS:
+
+```ts
+const authors = await dataSource.query(
+  'SELECT u.name, count(n.id) AS notes FROM users u LEFT JOIN notes n ON n.user_id = u.id WHERE u.id > ? GROUP BY u.id',
+  [0],
+);
+await dataSource.transaction((manager) =>
+  manager.query('INSERT INTO notes (id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [1, 1]),
+);
+```
+
+pravel. The methods need no macro. The derive `FromQueryResult` is one of SeaORM.
+
+```rust
+use pravel_orm::prelude::*;
+use pravel_orm::sqlx::AssertSqlSafe;
+use pravel_orm::{Database, OrmOptions, Transaction};
+
+/// Names the database.
+struct MainDb;
+
+/// A user with the number of their notes, filled by the names of the columns.
+#[derive(FromQueryResult)]
+struct Author {
+    name: String,
+    notes: i64,
+}
+
+/// Adds a note unless its id is taken, and returns whether it was added. Fails when the database does.
+async fn add_note(tx: &Transaction<MainDb>, id: i64, user_id: i64) -> pravel::Result<bool> {
+    let sql = "INSERT INTO notes (id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING";
+    Ok(tx.execute(sql, [id.into(), user_id.into()]).await? == 1)
+}
+
+/// Creates two tables, adds a note in a transaction, and reads it back with SQL.
+#[pravel::main]
+async fn main() -> pravel::Result<()> {
+    let db = Database::<MainDb>::connect(&OrmOptions::new("sqlite::memory:")).await?;
+    db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)", []).await?;
+    db.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL)", []).await?;
+    db.execute("INSERT INTO users (id, name) VALUES (?, ?)", [1.into(), "Ada".into()]).await?;
+
+    // A caller without a transaction begins one.
+    let added = db.transaction(async |tx| add_note(tx, 1, 1).await).await?;
+    assert!(added);
+
+    // By name into a struct: the normal form. `AS` names a computed column.
+    let authors: Vec<Author> = db
+        .query(
+            "SELECT u.name, count(n.id) AS notes FROM users u \
+             LEFT JOIN notes n ON n.user_id = u.id WHERE u.id > ? GROUP BY u.id",
+            [0.into()],
+        )
+        .await?;
+    assert!(authors.iter().all(|author| author.name == "Ada" && author.notes == 1));
+
+    // By position, for one to three columns.
+    let has_notes: Option<bool> = db
+        .query_one_tuple("SELECT EXISTS(SELECT 1 FROM notes WHERE user_id = ?)", [1.into()])
+        .await?;
+    assert_eq!(has_notes, Some(true));
+
+    // Text made at run time, from a constant of the application only.
+    const VISIBLE: &str = "name <> 'hidden'";
+    let sql = format!("SELECT name FROM users WHERE {VISIBLE}");
+    let names: Vec<String> = db.query_tuples(AssertSqlSafe(sql), []).await?;
+    assert_eq!(names, ["Ada"]);
+    Ok(())
+}
+```
+
+| Method | Returns |
+|---|---|
+| `query` | every row, by the names of the columns, into a struct that derives `FromQueryResult` or into the model of an entity |
+| `query_one` | the first row in the same way, or `None` |
+| `query_tuples` | every row by position, up to 12 columns: `(String, i64)`, or `i64` for one column |
+| `query_one_tuple` | the first row by position, or `None` |
+| `execute` | the number of rows that an `INSERT`, `UPDATE` or `DELETE` changed |
+
+- **Values go in the parameters**, never into the text: `[id.into(), "Ada".into()]`, or `[]` without any.
+- **Placeholders are those of the database:** `?` for SQLite and MySQL, `$1` for PostgreSQL. Nothing translates them.
+- **Text made at run time** needs `AssertSqlSafe`. It checks nothing: it is your statement that no input of a user is in the text.
+- **A function that runs both inside and outside a transaction** takes `&Transaction<MainDb>`, and a caller without one begins one, as above. This is the current recommendation.
+- `?` passes a database error on as it is, so `OrmExceptionFilter` answers as for a repository.
+
+Traps:
+
+- A misspelt column is an error for a field `String`, but gives `None` for a field `Option<String>`.
+- SQLite reads a missing parameter as `NULL`, without an error.
+- Read a count as `i64`. A `u64` count fails on SQLite and PostgreSQL.
+- A parameter that the database cannot take is an error, before anything is sent: a `u64` above `i64::MAX` on SQLite and PostgreSQL, or an array on SQLite and MySQL.
+- `query_one` and `query_one_tuple` add no `LIMIT`. Add `ORDER BY` and `LIMIT 1` when there can be several rows.
+- Inside `transaction`, call `tx.query`, not `db.query`. The latter uses another connection, with the same problem as a repository without `with_transaction`.
+- With `MockDatabase`, a tuple reads the columns of a mock row in the order of the alphabet of their names.
+
 ## Options
 
 | `TypeOrmModule.forRoot` | `OrmOptions` |
@@ -161,7 +263,7 @@ async fn main() -> pravel::Result<()> {
 
 A connection that was idle for a second or more is pinged before a query uses it, so one that the server has closed meanwhile is replaced without an error. A hotter one is used as it is: if the server closed it less than a second after its last use, as at a restart, its next query fails (503 with `OrmExceptionFilter`), and the pool drops it. `connect_options(|options| { options.test_before_acquire(true); })` pings before every query, `test_before_acquire(false)` never, and `test_before_acquire_if_idle_for(..)` sets another threshold.
 
-A repository has `find`, `find_by`, `find_one_by`, `find_one_by_id`, `count`, `count_by`, `insert`, `update`, `delete_by_id` and `delete_by`; everything else is SeaORM, with `repository.connection()`; its other traits come from `pravel_orm::sea_orm`, as in `use pravel_orm::sea_orm::{QueryOrder, QuerySelect};`. `Database` also gives the `sqlx` pool (`postgres_pool()` and the others), `ping()` for a [health check](https://github.com/praveldev/terminus) and `begin_with` for an isolation level.
+A repository has `find`, `find_by`, `find_one_by`, `find_one_by_id`, `count`, `count_by`, `insert`, `update`, `delete_by_id` and `delete_by`; for joins, `EXISTS`, `ON CONFLICT` and aggregates there is [plain SQL](#plain-sql); other queries are SeaORM, with `repository.connection()`; its other traits come from `pravel_orm::sea_orm`, as in `use pravel_orm::sea_orm::{QueryOrder, QuerySelect};`. `Database` also gives the `sqlx` pool (`postgres_pool()` and the others), `ping()` for a [health check](https://github.com/praveldev/terminus) and `begin_with` for an isolation level.
 
 ## Differences from NestJS
 

@@ -1,6 +1,6 @@
 ---
 name: pravel-orm
-description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/typeorm. Use for PostgreSQL, MySQL or SQLite, TypeOrmModule, entities, InjectRepository, CRUD, transactions, migrations, or database errors."
+description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/typeorm. Use for PostgreSQL, MySQL or SQLite, TypeOrmModule, entities, InjectRepository, CRUD, transactions, raw SQL queries, migrations, or database errors."
 ---
 
 # pravel-orm
@@ -116,12 +116,59 @@ Repository: `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(
 | Filter | `find_by(user::Column::Name.eq("Ada"))` (`ColumnTrait` is in the prelude) |
 | 404 when absent | `find_one_by_id(id).await?.ok_or_else(\|\| NotFoundException::new(""))?` |
 | Update | `let mut m = model.into_active_model(); m.name = Set(name); users.update(m).await?` (both names are in the prelude) |
+| Join, `EXISTS`, `ON CONFLICT`, aggregate | [plain SQL](#plain-sql) |
 | Any other query | SeaORM: `User::find()...all(users.connection())`; other traits from `pravel_orm::sea_orm`, as `QueryOrder` |
 | Manual transaction | `let tx = db.begin().await?; ... tx.commit().await?;`; `begin_with(options)` for isolation |
 | Raw sqlx pool | `db.postgres_pool()?`, `mysql_pool()?`, `sqlite_pool()?` |
 | Health check | `db.ping()` |
 
 `OrmOptions::new(url)` with `postgres://`, `mysql://` or `sqlite:`. Methods: `max_connections` (10; 1 for SQLite), `acquire_timeout` (5 s), `retry_attempts` (10), `retry_delay` (3 s), `logging(true)`, `migrations_run(..)`, `connect_options(..)`.
+
+## Plain SQL
+
+Not in 0.1.0; it comes with the next release. Entities and repositories are for simple rows; plain SQL is for joins, `EXISTS`, `ON CONFLICT` and aggregates.
+
+```ts
+const cats = await dataSource.query('SELECT id, name FROM cats WHERE id > ?', [3]);
+```
+
+```rust
+use pravel_orm::prelude::*;
+use pravel_orm::{Database, OrmOptions};
+
+/// Names the database.
+struct MainDb;
+
+/// One row, filled by the names of the columns.
+#[derive(FromQueryResult)]
+struct CatName {
+    id: i64,
+    name: String,
+}
+
+/// Creates a table and runs each kind of statement. Fails when the database does.
+#[pravel::main]
+async fn main() -> pravel::Result<()> {
+    let db = Database::<MainDb>::connect(&OrmOptions::new("sqlite::memory:")).await?;
+    db.execute("CREATE TABLE cats (id INTEGER PRIMARY KEY, name TEXT NOT NULL)", []).await?;
+    db.transaction(async |tx| tx.execute("INSERT INTO cats (name) VALUES (?)", ["Tom".into()]).await)
+        .await?;
+    let cats: Vec<CatName> = db.query("SELECT id, name FROM cats WHERE id > ?", [0.into()]).await?;
+    assert!(cats.iter().all(|cat| cat.id == 1 && cat.name == "Tom"));
+    let total: Option<i64> = db.query_one_tuple("SELECT count(*) FROM cats", []).await?;
+    assert_eq!(total, Some(1));
+    Ok(())
+}
+```
+
+- On `Database` and `Transaction`: `query`, `query_one` (by name); `query_tuples`, `query_one_tuple` (by position, for one to three columns, 12 at most); `execute` (changed rows). By name into a struct is the normal form.
+- Values go in the parameters, `[]` without any. `?` for SQLite and MySQL, `$1` for PostgreSQL; not translated.
+- Text made at run time needs `pravel_orm::sqlx::AssertSqlSafe(text)`; never with user input in it.
+- A misspelt column gives `None` for an `Option` field. SQLite reads a missing parameter as `NULL`.
+- A count is an `i64`. A `u64` parameter above `i64::MAX` is an error on SQLite and PostgreSQL.
+- `query_one` and `query_one_tuple` add no `LIMIT`.
+- Inside `transaction` call `tx.query`, not `db.query`.
+- A function used inside and outside a transaction takes `&Transaction<MainDb>`; a caller without one begins one (current recommendation).
 
 ## Rules that are easy to get wrong
 

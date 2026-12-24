@@ -46,8 +46,23 @@ pub type Repository<E> = pravel_orm::Repository<E, MainDb>;
 /// The users and what they write.
 #[injectable]
 impl BlogService {
-    /// Takes the repositories.
-    fn constructor(users: Repository<User>, posts: Repository<Post>, tags: Repository<Tag>);
+    /// Takes the repositories and the database.
+    fn constructor(
+        users: Repository<User>,
+        posts: Repository<Post>,
+        tags: Repository<Tag>,
+        db: pravel_orm::Database<MainDb>,
+    );
+
+    /// Returns the titles of `author` with plain SQL. Fails when the database does.
+    pub async fn titles_of(&self, author: &user::Model) -> Result<Vec<Title>> {
+        self.db
+            .query(
+                "SELECT title FROM posts WHERE user_id = ?",
+                [author.id.into()],
+            )
+            .await
+    }
 
     /// Inserts a user. Fails when the database does.
     pub async fn register(&self, name: &str) -> Result<user::Model> {
@@ -113,6 +128,29 @@ impl BlogService {
     exports = [BlogService],
 )]
 pub struct BlogModule;
+
+/// A row of plain SQL, with the derive of the prelude.
+#[derive(Debug, PartialEq, FromQueryResult)]
+pub struct Title {
+    title: String,
+}
+
+/// OR-41: `FromQueryResult` is derived with both preludes and without `sea-orm` in the manifest.
+#[tokio::test]
+async fn plain_sql_needs_no_sea_orm_of_its_own() -> Result<()> {
+    let app = Factory::create_application_context::<BlogModule>().await?;
+    let blog = app.get::<BlogService>();
+    let ada = blog.register("Ada").await?;
+    blog.write(&ada, "First").await?;
+
+    assert_eq!(
+        blog.titles_of(&ada).await?,
+        [Title {
+            title: "First".to_owned()
+        }]
+    );
+    Ok(())
+}
 
 /// Entities, their relations and an enum work through `pravel-orm` alone, on SQLite in memory.
 #[tokio::test]

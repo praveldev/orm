@@ -6,6 +6,7 @@
 //! | `TypeOrmModule.forFeature([User])`, `@InjectRepository(User)` | [`Repository<E, O>`] in `providers` and in `constructor` |
 //! | `DataSource` | [`Database<O>`] |
 //! | `dataSource.transaction(..)`, `QueryRunner` | [`Database::transaction`], [`Database::begin`] and [`Transaction`] |
+//! | `dataSource.query`, `queryRunner.query` | [`Database::query`], `query_one`, `query_tuples`, `query_one_tuple` and `execute`, also on [`Transaction`] |
 //! | a filter for `QueryFailedError` | [`OrmExceptionFilter`] |
 //!
 //! No database is on by default: choose them in the application with the cargo features `postgres`, `mysql` and
@@ -127,6 +128,7 @@ mod filter;
 mod module;
 mod options;
 mod repository;
+mod sql;
 mod transaction;
 
 /// What the file of an entity needs, and what a service needs to change rows: `use pravel_orm::prelude::*;`. It
@@ -156,7 +158,7 @@ mod transaction;
 pub mod prelude {
     pub use sea_orm;
     pub use sea_orm::entity::prelude::*;
-    pub use sea_orm::{IntoActiveModel, Set};
+    pub use sea_orm::{FromQueryResult, IntoActiveModel, Set};
 }
 
 pub use database::Database;

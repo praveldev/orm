@@ -13,9 +13,13 @@ use std::time::Duration;
 
 use common::{capture_log, log};
 use pravel::prelude::*;
-use pravel_orm::{Database, OrmError, OrmExceptionFilter, OrmModule, OrmOptions, sea_orm, sqlx};
+use pravel_orm::{
+    Database, OrmError, OrmExceptionFilter, OrmModule, OrmOptions, prelude::FromQueryResult,
+    sea_orm, sqlx,
+};
 use pravel_testing::{Test, request};
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DbErr, sea_query::ArrayType};
+use serde_json::{Value, json};
 use server::ServerDb;
 
 /// The tables of the tests.
@@ -260,4 +264,486 @@ async fn tls_is_refused_without_its_feature() {
 async fn a_wrong_password() {
     let (_tables, _db) = server::fresh("DATABASE_URL", &SCHEMA).await;
     server::a_wrong_password().await;
+}
+
+/// Empties the table of the users, so that the keys start at 1 again.
+async fn empty(db: &Database<ServerDb>) {
+    db.execute("TRUNCATE users RESTART IDENTITY CASCADE", [])
+        .await
+        .unwrap();
+}
+
+/// Runs `$body` with `$on` as the database `$db`, and again with `$on` as a transaction on it, each time with an
+/// empty table. A statement that the server refuses ends a transaction, so it is not tested in here.
+macro_rules! on_each {
+    ($db:ident, |$on:ident| $body:block) => {{
+        {
+            empty(&$db).await;
+            let $on: &Database<ServerDb> = &$db;
+            $body
+        }
+        {
+            empty(&$db).await;
+            let tx = $db.begin().await.unwrap();
+            {
+                let $on = &tx;
+                $body
+            }
+            tx.commit().await.unwrap();
+        }
+    }};
+}
+
+/// A row read by name, with the fields in another order than the columns of the table.
+#[derive(Debug, PartialEq, FromQueryResult)]
+struct Reversed {
+    name: String,
+    id: i64,
+}
+
+/// OR-29 and OR-30: columns fill fields by name, also into the model of an entity, and no rows are an empty list.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_rows_by_name() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    on_each!(db, |on| {
+        let none: Vec<Reversed> = on.query("SELECT id, name FROM users", []).await.unwrap();
+        assert!(none.is_empty());
+        on.execute("INSERT INTO users (name) VALUES ($1)", ["Ada".into()])
+            .await
+            .unwrap();
+        let rows: Vec<Reversed> = on
+            .query("SELECT id, name, 7 AS too_many FROM users", [])
+            .await
+            .unwrap();
+        assert_eq!(
+            rows,
+            [Reversed {
+                name: "Ada".to_owned(),
+                id: 1
+            }]
+        );
+        let models = on
+            .query::<common::user::Model>("SELECT * FROM users", [])
+            .await
+            .unwrap();
+        assert_eq!(
+            models,
+            [common::user::Model {
+                id: 1,
+                name: "Ada".to_owned()
+            }]
+        );
+    });
+}
+
+/// OR-32 and OR-33: columns are read by position, too few are an error, and `NULL` needs an `Option`.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_rows_by_position() {
+    type Twelve = (i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32);
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    on_each!(db, |on| {
+        let three: Vec<(i64, String, bool)> = on
+            .query_tuples("SELECT 1::int8, 'Ada'::text, true, 4", [])
+            .await
+            .unwrap();
+        assert_eq!(three, [(1, "Ada".to_owned(), true)]);
+        let single: Option<i64> = on.query_one_tuple("SELECT 5::int8", []).await.unwrap();
+        assert_eq!(single, Some(5));
+        let wrapped: Vec<(i64,)> = on.query_tuples("SELECT 5::int8", []).await.unwrap();
+        assert_eq!(wrapped, [(5,)]);
+        let twelve: Option<Twelve> = on
+            .query_one_tuple("SELECT 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12", [])
+            .await
+            .unwrap();
+        assert_eq!(twelve, Some((1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)));
+        assert!(
+            on.query_tuples::<(i64, i64)>("SELECT 1::int8", [])
+                .await
+                .is_err()
+        );
+        assert!(
+            on.query_one_tuple::<(i64, Option<i64>)>("SELECT 1::int8", [])
+                .await
+                .is_err()
+        );
+        let error = on
+            .query_one_tuple::<String>("SELECT NULL::text", [])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error.downcast_ref::<DbErr>(), Some(DbErr::Type(_))),
+            "{error:?}"
+        );
+        let value: Option<Option<String>> =
+            on.query_one_tuple("SELECT NULL::text", []).await.unwrap();
+        assert_eq!(value, Some(None));
+    });
+}
+
+/// OR-34: a count is an `i64`, a `u64` fails when it is read, and `EXISTS` is a `bool`.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_types_of_counts() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    on_each!(db, |on| {
+        let count: Option<i64> = on
+            .query_one_tuple("SELECT count(*) FROM users", [])
+            .await
+            .unwrap();
+        assert_eq!(count, Some(0));
+        assert!(
+            on.query_one_tuple::<u64>("SELECT count(*) FROM users", [])
+                .await
+                .is_err()
+        );
+        let exists: Option<bool> = on
+            .query_one_tuple("SELECT EXISTS(SELECT 1 FROM users)", [])
+            .await
+            .unwrap();
+        assert_eq!(exists, Some(false));
+    });
+}
+
+/// OR-35: no row is `None`, further rows are no error, and the database works afterwards.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_first_row() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    on_each!(db, |on| {
+        let sql = "SELECT name FROM users ORDER BY name";
+        assert_eq!(on.query_one_tuple::<String>(sql, []).await.unwrap(), None);
+        for name in ["Bob", "Ada"] {
+            on.execute("INSERT INTO users (name) VALUES ($1)", [name.into()])
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            on.query_one_tuple::<String>(sql, []).await.unwrap(),
+            Some("Ada".to_owned())
+        );
+        let all: Vec<String> = on.query_tuples(sql, []).await.unwrap();
+        assert_eq!(all, ["Ada", "Bob"]);
+    });
+}
+
+/// One column for each type of parameter.
+type Mixed = (String, i32, bool, Vec<u8>, Option<String>);
+
+/// OR-36: every parameter is bound, and PostgreSQL refuses a wrong number of them.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_parameters() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    on_each!(db, |on| {
+        let hostile = "'); DROP TABLE users; --";
+        on.execute("INSERT INTO users (name) VALUES ($1)", [hostile.into()])
+            .await
+            .unwrap();
+        let stored: Option<String> = on
+            .query_one_tuple("SELECT name FROM users", [])
+            .await
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some(hostile));
+        let row: Option<Mixed> = on
+            .query_one_tuple(
+                "SELECT $1::text, $2::int4, $3::bool, $4::bytea, $5::text",
+                [
+                    "Ada".into(),
+                    3.into(),
+                    true.into(),
+                    vec![0_u8, 1, 255].into(),
+                    None::<String>.into(),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            row,
+            Some(("Ada".to_owned(), 3, true, vec![0, 1, 255], None))
+        );
+        let made: Vec<sea_orm::Value> = (1..=3).map(Into::into).collect();
+        let sum: Option<i32> = on
+            .query_one_tuple("SELECT $1::int4 + $2::int4 + $3::int4", made)
+            .await
+            .unwrap();
+        assert_eq!(sum, Some(6));
+    });
+    let sql = "SELECT $1::int4, $2::int4";
+    assert!(
+        db.query_tuples::<(i32, i32)>(sql, [1.into()])
+            .await
+            .is_err()
+    );
+    let tx = db.begin().await.unwrap();
+    assert!(
+        tx.query_tuples::<(i32, i32)>(sql, [1.into()])
+            .await
+            .is_err()
+    );
+}
+
+/// OR-37: `execute` counts the changed rows, and `RETURNING` works with the `query` methods.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_changed_rows_and_returning() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    on_each!(db, |on| {
+        let inserted = on
+            .execute("INSERT INTO users (name) VALUES ('Ada'), ('Bob')", [])
+            .await
+            .unwrap();
+        assert_eq!(inserted, 2);
+        let update = "UPDATE users SET name = name || '!' WHERE name = $1";
+        assert_eq!(on.execute(update, ["Bob".into()]).await.unwrap(), 1);
+        assert_eq!(on.execute(update, ["Eve".into()]).await.unwrap(), 0);
+        let skipped = on
+            .execute(
+                "INSERT INTO users (name) VALUES ('Ada') ON CONFLICT DO NOTHING",
+                [],
+            )
+            .await
+            .unwrap();
+        assert_eq!(skipped, 0);
+
+        // Two rows change and one is read: the other one is changed too.
+        let first: Option<Reversed> = on
+            .query_one("UPDATE users SET name = name || '?' RETURNING id, name", [])
+            .await
+            .unwrap();
+        assert!(first.is_some());
+        let names: Vec<String> = on
+            .query_tuples("SELECT name FROM users ORDER BY id", [])
+            .await
+            .unwrap();
+        assert_eq!(names, ["Ada?", "Bob!?"]);
+        let deleted = on.execute("DELETE FROM users", []).await.unwrap();
+        assert_eq!(deleted, 2);
+    });
+}
+
+/// OR-40: a transaction sees its own changes, and they are gone after an error.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_in_a_transaction() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    let failed = db
+        .transaction(async |tx| {
+            tx.execute("INSERT INTO users (name) VALUES ($1)", ["Ada".into()])
+                .await?;
+            let seen: Vec<String> = tx.query_tuples("SELECT name FROM users", []).await?;
+            assert_eq!(seen, ["Ada"]);
+            Err::<(), _>(NotFoundException::new("undo").into())
+        })
+        .await;
+    assert!(failed.is_err());
+    let left: Vec<String> = db.query_tuples("SELECT name FROM users", []).await.unwrap();
+    assert!(left.is_empty());
+}
+
+/// The statement that takes the name `Ada`.
+const TAKE: &str = "INSERT INTO users (name) VALUES ('Ada')";
+
+/// The same statement with `RETURNING`.
+const TAKE_RETURNING: &str = "INSERT INTO users (name) VALUES ('Ada') RETURNING id";
+
+/// Routes that take a name twice with plain SQL.
+#[controller("taken")]
+impl TakenController {
+    /// Takes the database.
+    fn constructor(db: Database<ServerDb>);
+
+    /// With `execute`.
+    #[get("execute")]
+    pub async fn execute() -> Result<()> {
+        self.db.execute(TAKE, []).await?;
+        self.db.execute(TAKE, []).await?;
+        Ok(())
+    }
+
+    /// With `RETURNING`.
+    #[get("returning")]
+    pub async fn returning() -> Result<()> {
+        self.db.query_one_tuple::<i64>(TAKE_RETURNING, []).await?;
+        self.db.query_one_tuple::<i64>(TAKE_RETURNING, []).await?;
+        Ok(())
+    }
+
+    /// With `execute` in a transaction.
+    #[get("tx-execute")]
+    pub async fn execute_in_transaction() -> Result<()> {
+        self.db
+            .transaction(async |tx| {
+                tx.execute(TAKE, []).await?;
+                tx.execute(TAKE, []).await?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// With `RETURNING` in a transaction.
+    #[get("tx-returning")]
+    pub async fn returning_in_transaction() -> Result<()> {
+        self.db
+            .transaction(async |tx| {
+                tx.query_one_tuple::<i64>(TAKE_RETURNING, []).await?;
+                tx.query_one_tuple::<i64>(TAKE_RETURNING, []).await?;
+                Ok(())
+            })
+            .await
+    }
+}
+
+/// The application of the taken names.
+#[module(
+    imports = [OrmModule<ServerDb>],
+    controllers = [TakenController],
+    providers = [{ provide: APP_FILTER, use_class: OrmExceptionFilter }],
+)]
+struct TakenModule;
+
+/// OR-38: a taken key is 409, with `execute` and with `RETURNING`.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_taken_key_is_a_conflict() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    let module = Test::create_testing_module::<TakenModule>()
+        .compile()
+        .await
+        .unwrap();
+    let mut app = module.create_application();
+    app.init().await.unwrap();
+    for path in ["execute", "returning", "tx-execute", "tx-returning"] {
+        empty(&db).await;
+        let response = request(&app)
+            .get(&format!("/taken/{path}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status, StatusCode::CONFLICT, "{path}");
+        assert_eq!(
+            response.json::<Value>().unwrap(),
+            json!({ "statusCode": 409, "message": "Already exists" }),
+            "{path}"
+        );
+    }
+}
+
+/// Routes that run into errors of the server and of the parameters.
+#[controller("values")]
+impl ValuesController {
+    /// Takes the database.
+    fn constructor(db: Database<ServerDb>);
+
+    /// Casts a text to a number. The message of the server quotes the text.
+    #[get("cast")]
+    pub async fn cast() -> Result<()> {
+        self.db
+            .query_one_tuple::<i32>("SELECT $1::text::int4", ["marker-5d21".into()])
+            .await?;
+        Ok(())
+    }
+
+    /// Binds a number of the client.
+    #[get(":id")]
+    pub async fn show(id: u64) -> Result<String> {
+        let found: Option<i64> = self
+            .db
+            .query_one_tuple("SELECT $1::int8", [id.into()])
+            .await?;
+        Ok(format!("{found:?}"))
+    }
+}
+
+/// The application of the values.
+#[module(
+    imports = [OrmModule<ServerDb>],
+    controllers = [ValuesController],
+    providers = [{ provide: APP_FILTER, use_class: OrmExceptionFilter }],
+)]
+struct ValuesModule;
+
+/// The filter logs no value of a message of the server that quotes one, nor a number that does not fit.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_values_are_not_logged() {
+    capture_log();
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    let error = db
+        .query_one_tuple::<i32>("SELECT $1::text::int4", ["marker-5d21".into()])
+        .await
+        .unwrap_err();
+    // The case is real: the text of the error has the value.
+    assert!(error.to_string().contains("marker-5d21"), "{error}");
+
+    let module = Test::create_testing_module::<ValuesModule>()
+        .compile()
+        .await
+        .unwrap();
+    let mut app = module.create_application();
+    app.init().await.unwrap();
+    for path in ["/values/cast", "/values/18446744073709551615"] {
+        let response = request(&app).get(path).send().await.unwrap();
+        assert_eq!(response.status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+        assert_eq!(
+            response.json::<Value>().unwrap(),
+            json!({ "statusCode": 500, "message": "Internal server error" }),
+            "{path}"
+        );
+    }
+    assert!(log().contains("code 22P02"), "{}", log());
+    assert!(
+        log().contains("Error converting `u64` into `i64`"),
+        "{}",
+        log()
+    );
+    assert!(!log().contains("marker-5d21"), "{}", log());
+    assert!(!log().contains("18446744073709551615"), "{}", log());
+}
+
+/// A `u64` that does not fit is an error and one that does is bound; an array is bound, and a wrong one is an error
+/// and no panic.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn sql_numbers_and_arrays() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &SCHEMA).await;
+    on_each!(db, |on| {
+        let fits = i64::MAX.unsigned_abs();
+        let bound: Option<i64> = on
+            .query_one_tuple("SELECT $1::int8", [fits.into()])
+            .await
+            .unwrap();
+        assert_eq!(bound, Some(i64::MAX));
+        on.execute(
+            "INSERT INTO users (name) SELECT unnest($1::text[])",
+            [vec!["Ada".to_owned(), "Bob".to_owned()].into()],
+        )
+        .await
+        .unwrap();
+        let found: Vec<String> = on
+            .query_tuples(
+                "SELECT name FROM users WHERE id = ANY($1) ORDER BY id",
+                [vec![1_u64, 2].into()],
+            )
+            .await
+            .unwrap();
+        assert_eq!(found, ["Ada", "Bob"]);
+        let empty: Option<bool> = on
+            .query_one_tuple("SELECT 1 = ANY($1)", [Vec::<i32>::new().into()])
+            .await
+            .unwrap();
+        assert_eq!(empty, Some(false));
+
+        let wrong: [sea_orm::Value; 5] = [
+            u64::MAX.into(),
+            vec![u64::MAX].into(),
+            sea_orm::Value::Array(ArrayType::Int, Some(Box::new(vec!["x".into()]))),
+            sea_orm::Value::Array(ArrayType::Int, Some(Box::new(vec![None::<i32>.into()]))),
+            sea_orm::Value::Array(ArrayType::TinyUnsigned, None),
+        ];
+        for value in wrong {
+            assert!(on.execute("SELECT $1", [value]).await.is_err());
+        }
+    });
 }

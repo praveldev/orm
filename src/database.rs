@@ -3,9 +3,13 @@
 use std::{fmt, marker::PhantomData, time::Duration};
 
 use pravel::{BoxFuture, OnApplicationShutdown, Result, ShutdownSignal};
-use sea_orm::{DatabaseConnection, EntityTrait, TransactionOptions, TransactionTrait};
+use sea_orm::{
+    DatabaseConnection, DatabaseConnectionType, DbErr, EntityTrait, FromQueryResult, RuntimeErr,
+    TransactionOptions, TransactionTrait, TryGetableMany, Value,
+};
+use sqlx::SqlSafeStr;
 
-use crate::{OrmOptions, Repository, Transaction, connect};
+use crate::{OrmOptions, Repository, Transaction, connect, sql};
 
 /// How long the shutdown waits for connections that are still in use.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -124,12 +128,84 @@ impl<O: 'static> Database<O> {
         Box::pin(async move { Ok(connection.ping().await?) })
     }
 
+    /// Runs plain SQL and returns every row as a `T`, filled by the names of the columns (`dataSource.query`). `T` derives
+    /// `FromQueryResult`, or is the model of an entity. Give a computed column a name with `AS`.
+    ///
+    /// Values go into `parameters`, never into the text: `[id.into(), "Ada".into()]`, or `[]` without any. The text has the
+    /// placeholders of the database, `?` for SQLite and MySQL and `$1` for PostgreSQL; nothing translates them. A text made
+    /// at run time needs [`AssertSqlSafe`](sqlx::AssertSqlSafe): use it only when no input of a user is in the text.
+    ///
+    /// Fails when the database does, or when a column is missing, is `NULL` or has another type than its field. A missing
+    /// column gives `None` to a field that is an `Option`. Fails before anything is sent when the database cannot take a
+    /// parameter: a `u64` above `i64::MAX` on SQLite and PostgreSQL, an array on SQLite and MySQL, and on PostgreSQL an
+    /// array of `u8` or with a `NULL` or an element of another type.
+    pub async fn query<T: FromQueryResult>(
+        &self,
+        sql: impl SqlSafeStr,
+        parameters: impl IntoIterator<Item = Value>,
+    ) -> Result<Vec<T>> {
+        sql::query(self.connected()?, sql, parameters).await
+    }
+
+    /// Like [`query`](Self::query), for the first row, or `None` without one (`dataSource.query`). Further rows are not an
+    /// error; add `LIMIT 1` and `ORDER BY` when there can be some. Fails as `query` does.
+    pub async fn query_one<T: FromQueryResult>(
+        &self,
+        sql: impl SqlSafeStr,
+        parameters: impl IntoIterator<Item = Value>,
+    ) -> Result<Option<T>> {
+        sql::query_one(self.connected()?, sql, parameters).await
+    }
+
+    /// Like [`query`](Self::query), with the columns by position (`dataSource.query`): `(String, i64)`, or `i64` for a
+    /// single column. Up to 12 columns; those after the last one of `T` are ignored. Fails as `query` does, and when the
+    /// row has fewer columns than `T`.
+    pub async fn query_tuples<T: TryGetableMany>(
+        &self,
+        sql: impl SqlSafeStr,
+        parameters: impl IntoIterator<Item = Value>,
+    ) -> Result<Vec<T>> {
+        sql::query_tuples(self.connected()?, sql, parameters).await
+    }
+
+    /// Like [`query_tuples`](Self::query_tuples), for the first row, or `None` without one (`dataSource.query`).
+    /// Fails as `query_tuples` does.
+    pub async fn query_one_tuple<T: TryGetableMany>(
+        &self,
+        sql: impl SqlSafeStr,
+        parameters: impl IntoIterator<Item = Value>,
+    ) -> Result<Option<T>> {
+        sql::query_one_tuple(self.connected()?, sql, parameters).await
+    }
+
+    /// Runs one statement that returns no rows, and returns how many rows it inserted, updated or deleted
+    /// (`dataSource.query`). The number says nothing for other statements, such as `CREATE TABLE`. Text and parameters are
+    /// those of [`query`](Self::query). Fails when the database does.
+    pub async fn execute(
+        &self,
+        sql: impl SqlSafeStr,
+        parameters: impl IntoIterator<Item = Value>,
+    ) -> Result<u64> {
+        sql::execute(self.connected()?, sql, parameters).await
+    }
+
+    /// Returns the connection, or `DbErr::Conn` when it is `Disconnected`, on which SeaORM panics when asked for the
+    /// kind of its database.
+    fn connected(&self) -> Result<&DatabaseConnection> {
+        match self.connection.inner {
+            DatabaseConnectionType::Disconnected => {
+                Err(DbErr::Conn(RuntimeErr::Internal("Disconnected".to_owned())).into())
+            }
+            _ => Ok(&self.connection),
+        }
+    }
+
     /// Returns the sqlx pool, for plain SQL. Fails with [`OrmError::WrongDatabase`](crate::OrmError::WrongDatabase) when this is another kind of
     /// database.
     #[cfg(feature = "postgres")]
     pub fn postgres_pool(&self) -> Result<&sqlx::PgPool, crate::OrmError> {
         match self.connection.inner {
-            sea_orm::DatabaseConnectionType::SqlxPostgresPoolConnection(_) => {
+            DatabaseConnectionType::SqlxPostgresPoolConnection(_) => {
                 Ok(self.connection.get_postgres_connection_pool())
             }
             _ => Err(crate::OrmError::WrongDatabase("PostgreSQL")),
@@ -141,7 +217,7 @@ impl<O: 'static> Database<O> {
     #[cfg(feature = "mysql")]
     pub fn mysql_pool(&self) -> Result<&sqlx::MySqlPool, crate::OrmError> {
         match self.connection.inner {
-            sea_orm::DatabaseConnectionType::SqlxMySqlPoolConnection(_) => {
+            DatabaseConnectionType::SqlxMySqlPoolConnection(_) => {
                 Ok(self.connection.get_mysql_connection_pool())
             }
             _ => Err(crate::OrmError::WrongDatabase("MySQL")),
@@ -153,7 +229,7 @@ impl<O: 'static> Database<O> {
     #[cfg(feature = "sqlite")]
     pub fn sqlite_pool(&self) -> Result<&sqlx::SqlitePool, crate::OrmError> {
         match self.connection.inner {
-            sea_orm::DatabaseConnectionType::SqlxSqlitePoolConnection(_) => {
+            DatabaseConnectionType::SqlxSqlitePoolConnection(_) => {
                 Ok(self.connection.get_sqlite_connection_pool())
             }
             _ => Err(crate::OrmError::WrongDatabase("SQLite")),
