@@ -165,7 +165,7 @@ async fn main() -> pravel::Result<()> {
 - Values go in the parameters, `[]` without any. `?` for SQLite and MySQL, `$1` for PostgreSQL; not translated.
 - Text made at run time needs `pravel_orm::sqlx::AssertSqlSafe(text)`; never with user input in it.
 - A misspelt column gives `None` for an `Option` field. SQLite reads a missing parameter as `NULL`.
-- A count is an `i64`. A `u64` parameter above `i64::MAX` is an error on SQLite and PostgreSQL.
+- A count is an `i64`. A `u64` above `i64::MAX` is an error on SQLite and PostgreSQL, in plain SQL and in the methods of a repository; SeaORM on `connection()` panics on it, so check it first.
 - `query_one` and `query_one_tuple` add no `LIMIT`.
 - Inside `transaction` call `tx.query`, not `db.query`.
 - A function used inside and outside a transaction takes `&Transaction<MainDb>`; a caller without one begins one (current recommendation).

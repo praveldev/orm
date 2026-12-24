@@ -8,7 +8,7 @@ use sea_orm::{
     IntoActiveModel, PaginatorTrait, PrimaryKeyTrait, QueryFilter, sea_query::IntoCondition,
 };
 
-use crate::{Database, Transaction};
+use crate::{Database, Transaction, sql::Checked};
 
 /// The rows of one entity (`Repository<User>`). List it in `providers`: `providers = [Repository<User, MainDb>]`.
 /// `E` is the SeaORM `Entity` of the table, usually imported as `User`, and `O` the marker of its database.
@@ -16,6 +16,11 @@ use crate::{Database, Transaction};
 ///
 /// It holds a clone of the connection and no state: the same repository in two modules is two instances over one
 /// pool.
+///
+/// SQLite and PostgreSQL have no unsigned integers: a method given a `u64` above `i64::MAX`, as a key, in a filter or
+/// in a row, fails with `DbErr::TryIntoErr` and does not send the statement. A lookup of such a key is this error and
+/// not `None`, as in plain SQL. SeaORM panics on such a value instead, so this does not cover the queries you run on
+/// [`Repository::connection`].
 pub struct Repository<E, O, C = DatabaseConnection> {
     connection: C,
     marker: PhantomData<fn() -> (E, O)>,
@@ -57,23 +62,30 @@ where
     C: ConnectionTrait,
 {
     /// Returns where the queries go, for those of SeaORM: `User::find().order_by_asc(..).all(users.connection())`.
+    ///
+    /// Their values are not checked: on SQLite and PostgreSQL, a `u64` above `i64::MAX` makes them panic.
     pub fn connection(&self) -> &C {
         &self.connection
     }
 
+    /// Returns the connection that the methods of the repository use, which refuses what would panic.
+    fn checked(&self) -> Checked<'_, C> {
+        Checked(&self.connection)
+    }
+
     /// Returns every row (`find()`). Fails when the database does, as all methods here.
     pub async fn find(&self) -> Result<Vec<E::Model>> {
-        Ok(E::find().all(&self.connection).await?)
+        Ok(E::find().all(&self.checked()).await?)
     }
 
     /// Returns the rows that match (`findBy`).
     pub async fn find_by(&self, filter: impl IntoCondition) -> Result<Vec<E::Model>> {
-        Ok(E::find().filter(filter).all(&self.connection).await?)
+        Ok(E::find().filter(filter).all(&self.checked()).await?)
     }
 
     /// Returns one row that matches, or `None` (`findOneBy`).
     pub async fn find_one_by(&self, filter: impl IntoCondition) -> Result<Option<E::Model>> {
-        Ok(E::find().filter(filter).one(&self.connection).await?)
+        Ok(E::find().filter(filter).one(&self.checked()).await?)
     }
 
     /// Returns the row with this primary key, or `None` (`findOneBy({ id })`).
@@ -81,7 +93,7 @@ where
         &self,
         id: impl Into<<E::PrimaryKey as PrimaryKeyTrait>::ValueType>,
     ) -> Result<Option<E::Model>> {
-        Ok(E::find_by_id(id).one(&self.connection).await?)
+        Ok(E::find_by_id(id).one(&self.checked()).await?)
     }
 
     /// Counts the rows (`count`).
@@ -89,7 +101,7 @@ where
     where
         E::Model: Sync,
     {
-        Ok(E::find().count(&self.connection).await?)
+        Ok(E::find().count(&self.checked()).await?)
     }
 
     /// Counts the rows that match (`countBy`).
@@ -97,7 +109,7 @@ where
     where
         E::Model: Sync,
     {
-        Ok(E::find().filter(filter).count(&self.connection).await?)
+        Ok(E::find().filter(filter).count(&self.checked()).await?)
     }
 
     /// Inserts a row and returns it with what the database filled in (`insert`, and `save` of a new row). Takes a
@@ -107,7 +119,7 @@ where
         E::Model: IntoActiveModel<E::ActiveModel>,
         E::ActiveModel: Send,
     {
-        Ok(row.into_active_model().insert(&self.connection).await?)
+        Ok(row.into_active_model().insert(&self.checked()).await?)
     }
 
     /// Writes the fields that are `Set` to the row of the same key, and returns it (`update`). Fails with
@@ -135,7 +147,7 @@ where
         E::Model: IntoActiveModel<E::ActiveModel>,
         E::ActiveModel: Send,
     {
-        Ok(row.update(&self.connection).await?)
+        Ok(row.update(&self.checked()).await?)
     }
 
     /// Deletes the row with this primary key (`delete(id)`). Returns whether there was one.
@@ -143,7 +155,7 @@ where
         &self,
         id: impl Into<<E::PrimaryKey as PrimaryKeyTrait>::ValueType>,
     ) -> Result<bool> {
-        let deleted = E::delete_by_id(id).exec(&self.connection).await?;
+        let deleted = E::delete_by_id(id).exec(&self.checked()).await?;
         Ok(deleted.rows_affected > 0)
     }
 
@@ -151,7 +163,7 @@ where
     pub async fn delete_by(&self, filter: impl IntoCondition) -> Result<u64> {
         let deleted = E::delete_many()
             .filter(filter)
-            .exec(&self.connection)
+            .exec(&self.checked())
             .await?;
         Ok(deleted.rows_affected)
     }

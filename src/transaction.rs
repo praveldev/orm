@@ -25,6 +25,7 @@ impl<O> Transaction<O> {
     }
 
     /// Returns the transaction of SeaORM, for its queries: `User::find().all(tx.connection())` (`queryRunner.manager`).
+    /// Their values are not checked: on SQLite and PostgreSQL, a `u64` above `i64::MAX` makes them panic.
     pub fn connection(&self) -> &DatabaseTransaction {
         &self.inner
     }

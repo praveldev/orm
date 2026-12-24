@@ -4,8 +4,8 @@ use pravel::Result;
 #[cfg(feature = "postgres")]
 use sea_orm::sea_query::{ArrayType, OptionEnum};
 use sea_orm::{
-    ConnectionTrait, DbBackend, DbErr, FromQueryResult, QueryResult, Statement, TryGetableMany,
-    Value,
+    ConnectionTrait, DbBackend, DbErr, ExecResult, FromQueryResult, QueryResult, Statement,
+    TryGetableMany, Value, entity::prelude::async_trait,
 };
 use sqlx::SqlSafeStr;
 
@@ -25,6 +25,61 @@ fn statement(
         sql.as_str(),
         values,
     ))
+}
+
+/// A connection that runs `check` on the values of every statement before it passes it on. What SeaORM builds for a
+/// [`Repository`](crate::Repository), its hooks of `ActiveModelBehavior` included, goes through this.
+pub(crate) struct Checked<'c, C>(pub(crate) &'c C);
+
+impl<C: ConnectionTrait> Checked<'_, C> {
+    /// Returns `statement` back. Fails when the database cannot take one of its values.
+    fn checked(&self, statement: Statement) -> Result<Statement, DbErr> {
+        if let Some(values) = &statement.values {
+            values
+                .0
+                .iter()
+                .try_for_each(|value| check(statement.db_backend, value))?;
+        }
+        Ok(statement)
+    }
+}
+
+#[async_trait::async_trait]
+impl<C: ConnectionTrait> ConnectionTrait for Checked<'_, C> {
+    /// Returns that of the connection.
+    fn get_database_backend(&self) -> DbBackend {
+        self.0.get_database_backend()
+    }
+
+    /// Checks the values, then executes. Fails on a value the database cannot take, and when the database does.
+    async fn execute_raw(&self, statement: Statement) -> Result<ExecResult, DbErr> {
+        self.0.execute_raw(self.checked(statement)?).await
+    }
+
+    /// Executes text, which has no values. Fails when the database does.
+    async fn execute_unprepared(&self, sql: &str) -> Result<ExecResult, DbErr> {
+        self.0.execute_unprepared(sql).await
+    }
+
+    /// Checks the values, then reads one row. Fails as `execute_raw` does.
+    async fn query_one_raw(&self, statement: Statement) -> Result<Option<QueryResult>, DbErr> {
+        self.0.query_one_raw(self.checked(statement)?).await
+    }
+
+    /// Checks the values, then reads every row. Fails as `execute_raw` does.
+    async fn query_all_raw(&self, statement: Statement) -> Result<Vec<QueryResult>, DbErr> {
+        self.0.query_all_raw(self.checked(statement)?).await
+    }
+
+    /// Returns that of the connection.
+    fn support_returning(&self) -> bool {
+        self.0.support_returning()
+    }
+
+    /// Returns that of the connection.
+    fn is_mock_connection(&self) -> bool {
+        self.0.is_mock_connection()
+    }
 }
 
 /// Refuses a value on which the binding of SeaORM (`sea-query-sqlx`) panics. The error does not quote the value.

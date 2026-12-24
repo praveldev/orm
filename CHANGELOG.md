@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- Every method of `Repository` that takes a value returns an error, `DbErr::TryIntoErr`, instead of panicking when it gets a `u64` above `i64::MAX` on SQLite or PostgreSQL, also with `with_transaction`. A lookup of such a key, as in `find_one_by_id`, is the error and not `None`. Queries that you run on `connection()` with SeaORM are not covered and still panic.
 - Plain SQL on `Database` and `Transaction`: `query` and `query_one` fill a struct by the names of the columns, `query_tuples` and `query_one_tuple` read columns by position, and `execute` returns the number of changed rows. The text has the placeholders of the database. Text made at run time needs `sqlx::AssertSqlSafe`. `FromQueryResult` is in the prelude. A parameter that the database cannot take, such as a `u64` above `i64::MAX` on SQLite and PostgreSQL or an array on SQLite, is an error and not the panic of SeaORM.
 - An application no longer needs `sea-orm` in its manifest: `use pravel_orm::prelude::*;` is enough for the file of an entity.
 - New cargo features of `pravel-orm`: `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal`, `with-bigdecimal` and `mock`. None is on by default. The `macros` of SeaORM are now always on.
