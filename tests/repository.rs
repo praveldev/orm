@@ -5,11 +5,18 @@
 
 mod common;
 
-use common::{Db, MainDb, Users, database, membership, named, user};
-use pravel_orm::{Database, OrmError, Repository, sea_orm, sqlx};
+use common::{Db, MainDb, Products, Users, database, item, membership, named, product, user};
+use pravel::ModuleOptions;
+use pravel::prelude::*;
+use pravel_orm::{
+    Database, FindOptions, LockMode, OrmError, OrmExceptionFilter, OrmModule, OrmOptions,
+    Repository, sea_orm, sqlx,
+};
+use pravel_testing::{Test, request};
 use sea_orm::{
-    ColumnTrait, DbBackend, DbErr, DeriveIntoActiveModel, EntityTrait, IntoActiveModel,
-    MockDatabase, QueryOrder, Set,
+    ColumnTrait, Condition, DatabaseConnection, DbBackend, DbErr, DeriveIntoActiveModel,
+    DerivePartialModel, EntityTrait, IntoActiveModel, LoaderTrait, MockDatabase, NotSet, Order,
+    QueryOrder, Set, Unchanged,
 };
 use sea_orm::{ConnectionTrait, sea_query::IntoCondition};
 
@@ -323,6 +330,26 @@ async fn a_filter_too_large_is_an_error() {
     assert_too_large(gauges.find_by(among()).await);
 }
 
+/// OR-45: `FindOptions`, `increment`, `insert_many`, `upsert` and `save` refuse a value that is too large.
+#[tokio::test]
+async fn new_methods_refuse_too_large_values() {
+    let db = gauges().await;
+    let gauges: Gauges = db.repository();
+    put(&db, 1, 2).await;
+    let row = |id, level| gauge::Model { id, level };
+    assert_too_large(gauges.find_with(FindOptions::new().take(u64::MAX)).await);
+    assert_too_large(gauges.find_with(FindOptions::new().skip(TOO_LARGE)).await);
+    let filtered = FindOptions::new().filter(too_high());
+    assert_too_large(gauges.find_and_count(filtered).await);
+    let one = gauge::Column::Id.eq(1_u64);
+    assert_too_large(gauges.increment(one, gauge::Column::Level, u64::MAX).await);
+    assert_too_large(gauges.insert_many([row(2, u64::MAX)]).await);
+    assert_too_large(gauges.upsert([row(2, u64::MAX)], [gauge::Column::Id]).await);
+    assert_too_large(gauges.save(row(u64::MAX, 1)).await);
+    let kept = gauge::Column::Level.eq(2_u64);
+    assert_eq!(gauges.count_by(kept).await.unwrap(), 1);
+}
+
 /// `insert` and `update` refuse a key or a field that is too large, and write nothing.
 #[tokio::test]
 async fn a_row_too_large_is_an_error() {
@@ -409,4 +436,543 @@ async fn the_largest_number_of_the_database_works() {
     );
     put(&db, largest, 1).await;
     assert!(gauges.delete_by_id(largest).await.unwrap());
+}
+
+/// Returns the repository of the products in a new database.
+async fn products() -> (std::sync::Arc<Db>, Products) {
+    let db = database().await;
+    let products = db.repository();
+    (db, products)
+}
+
+/// Returns the names of `rows`, in their order.
+fn titles(rows: &[product::Model]) -> Vec<&str> {
+    rows.iter().map(|row| row.name.as_str()).collect()
+}
+
+/// OR-46 to OR-48: filters are joined, orders apply in turn, and the count ignores `skip` and `take`.
+#[tokio::test]
+async fn options_filter_order_and_page() {
+    let (_db, products) = products().await;
+    let rows = (0..10).map(|i| item(&format!("p{i}"), i % 3));
+    assert_eq!(products.insert_many(rows).await.unwrap(), 10);
+    let options = || {
+        FindOptions::new()
+            .filter(product::Column::Stock.gte(1))
+            .filter(product::Column::Name.ne("p1"))
+            .order_by(product::Column::Stock, Order::Desc)
+            .order_by_asc(product::Column::Name)
+    };
+    let (rows, count) = products
+        .find_and_count(options().skip(1).take(3))
+        .await
+        .unwrap();
+    assert_eq!(titles(&rows), ["p5", "p8", "p4"]);
+    assert_eq!(count, 5);
+    let (rows, count) = products.find_and_count(options().skip(9)).await.unwrap();
+    assert!(rows.is_empty());
+    assert_eq!(count, 5);
+    let first = products.find_one_with(options().take(0)).await.unwrap();
+    assert_eq!(first.unwrap().name, "p2");
+    assert!(
+        products
+            .find_with(options().take(0))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let rest = FindOptions::new()
+        .order_by_desc(product::Column::Id)
+        .skip(8);
+    assert_eq!(
+        titles(&products.find_with(rest).await.unwrap()),
+        ["p1", "p0"]
+    );
+}
+
+/// Returns a repository of the products on `connection`, a mock.
+fn on_mock(connection: &DatabaseConnection) -> Products {
+    let db: Db = Database::from_connection(connection.clone());
+    db.repository()
+}
+
+/// Returns a mock of `backend` that answers `queries` queries with no row.
+fn mock(backend: DbBackend, queries: usize) -> DatabaseConnection {
+    let none = (0..queries).map(|_| Vec::<product::Model>::new());
+    MockDatabase::new(backend)
+        .append_query_results(none)
+        .into_connection()
+}
+
+/// The name of a product, and nothing else.
+#[derive(Debug, PartialEq, DerivePartialModel)]
+#[sea_orm(entity = "product::Entity")]
+struct Title {
+    /// The name.
+    name: String,
+}
+
+/// OR-47 and OR-49 in the statements: `LIMIT` is there before `OFFSET`, and `find_as` selects its columns only.
+#[tokio::test]
+async fn statements_of_the_options() {
+    for backend in [DbBackend::MySql, DbBackend::Postgres] {
+        let connection = mock(backend, 2);
+        let products = on_mock(&connection);
+        products
+            .find_with(FindOptions::new().skip(1))
+            .await
+            .unwrap();
+        products.find_as::<Title>(FindOptions::new()).await.unwrap();
+        drop(products);
+        let log = format!("{:?}", connection.into_transaction_log());
+        let (skipped, partial) = log.split_once("}, Transaction").unwrap();
+        let limit = skipped.find("LIMIT").unwrap();
+        assert!(limit < skipped.find("OFFSET").unwrap(), "{log}");
+        assert!(
+            partial.contains("name") && !partial.contains("stock"),
+            "{log}"
+        );
+    }
+}
+
+/// OR-49: the rows of `find_as` and `find_one_as`.
+#[tokio::test]
+async fn selected_columns() {
+    let (_db, products) = products().await;
+    products.insert(item("Ada", 1)).await.unwrap();
+    let title = Title {
+        name: "Ada".to_owned(),
+    };
+    let found = products.find_as::<Title>(FindOptions::new()).await.unwrap();
+    assert_eq!(found, std::slice::from_ref(&title));
+    let found = products.find_one_as::<Title>(FindOptions::new()).await;
+    assert_eq!(found.unwrap(), Some(title));
+}
+
+/// OR-50 and OR-51: the lookups that must find a row, and `exists_by`.
+#[tokio::test]
+async fn rows_that_must_be_there() {
+    let (_db, products) = products().await;
+    let secret = || product::Column::Name.eq("secret-7f");
+    assert!(!products.exists_by(secret()).await.unwrap());
+    let errors = [
+        products.find_one_by_or_fail(secret()).await.unwrap_err(),
+        products.find_one_by_id_or_fail(99).await.unwrap_err(),
+    ];
+    for error in errors {
+        assert!(
+            matches!(
+                error.downcast_ref::<DbErr>(),
+                Some(DbErr::RecordNotFound(_))
+            ),
+            "{error:?}"
+        );
+        let text = error.to_string();
+        assert!(text.contains("no row of `products` matches"), "{text}");
+        assert!(!text.contains("secret-7f"), "{text}");
+    }
+    let row = products.insert(item("secret-7f", 1)).await.unwrap();
+    assert!(products.exists_by(secret()).await.unwrap());
+    assert_eq!(products.find_one_by_or_fail(secret()).await.unwrap(), row);
+    assert_eq!(products.find_one_by_id_or_fail(row.id).await.unwrap(), row);
+}
+
+/// The marker of a database for the application of the next test.
+struct AppDb;
+
+impl ModuleOptions for AppDb {
+    type Options = OrmOptions;
+    type Imports = ();
+
+    /// Returns a database in memory with the tables.
+    async fn create((): ()) -> Result<OrmOptions> {
+        Ok(common::memory_options())
+    }
+}
+
+/// A route that looks up a product that is not there.
+#[injectable]
+impl MissingController {
+    pub(self) fn constructor(db: Database<AppDb>);
+}
+
+#[controller("missing")]
+impl MissingController {
+    /// Fails, as there is no product.
+    #[get]
+    pub async fn show() -> Result<String> {
+        let products = self.db.repository::<product::Entity>();
+        Ok(products.find_one_by_id_or_fail(1).await?.name)
+    }
+}
+
+/// The application with the filter.
+#[module(
+    imports = [OrmModule<AppDb>],
+    controllers = [MissingController],
+    providers = [{ provide: APP_FILTER, use_class: OrmExceptionFilter }],
+)]
+struct MissingModule;
+
+/// OR-50: with `OrmExceptionFilter` the answer is 404.
+#[tokio::test]
+async fn a_missing_row_is_not_found() {
+    let module = Test::create_testing_module::<MissingModule>()
+        .compile()
+        .await
+        .unwrap();
+    let mut app = module.create_application();
+    app.init().await.unwrap();
+    let response = request(&app).get("/missing").send().await.unwrap();
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+}
+
+/// OR-56: one statement writes all rows or none, and rows with different columns are refused.
+#[tokio::test]
+async fn inserting_many() {
+    let (_db, products) = products().await;
+    let none: [product::ActiveModel; 0] = [];
+    assert_eq!(products.insert_many(none).await.unwrap(), 0);
+    let uneven = [
+        item("a", 1),
+        product::ActiveModel {
+            grade: Set(2),
+            ..item("b", 1)
+        },
+    ];
+    let error = sendable(products.insert_many(uneven)).await.unwrap_err();
+    assert!(error.to_string().contains("same columns"), "{error}");
+    let empty = [product::ActiveModel::default()];
+    assert!(products.insert_many(empty).await.is_err());
+    let twice = [item("a", 1), item("b", 2), item("a", 3)];
+    assert!(products.insert_many(twice).await.is_err());
+    assert_eq!(products.count().await.unwrap(), 0);
+    let three = vec![item("a", 1), item("b", 2), item("c", 3)];
+    assert_eq!(products.insert_many(three).await.unwrap(), 3);
+    assert_eq!(products.count().await.unwrap(), 3);
+}
+
+/// OR-58 and OR-59: conditional writes return the number of the rows that matched.
+#[tokio::test]
+async fn writing_the_rows_that_match() {
+    let (_db, products) = products().await;
+    let rows = [item("a", 5), item("b", 1)];
+    products.insert_many(rows).await.unwrap();
+    let a = || product::Column::Name.eq("a");
+    let grade = |grade| product::ActiveModel {
+        grade: Set(grade),
+        ..Default::default()
+    };
+    assert_eq!(products.update_by(a(), grade(7)).await.unwrap(), 1);
+    assert_eq!(products.update_by(a(), grade(7)).await.unwrap(), 1);
+    let nothing = product::ActiveModel::default();
+    assert_eq!(products.update_by(a(), nothing).await.unwrap(), 0);
+    assert_eq!(
+        products
+            .count_by(product::Column::Grade.eq(7))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        products
+            .update_by(Condition::all(), grade(3))
+            .await
+            .unwrap(),
+        2
+    );
+
+    let stock = product::Column::Stock;
+    let enough = |n: i64| Condition::all().add(a()).add(product::Column::Stock.gte(n));
+    assert_eq!(products.decrement(enough(6), stock, 6).await.unwrap(), 0);
+    assert_eq!(products.decrement(enough(2), stock, 2).await.unwrap(), 1);
+    assert_eq!(products.increment(a(), stock, 10).await.unwrap(), 1);
+    assert_eq!(products.increment(a(), stock, -1).await.unwrap(), 1);
+    let row = products.find_one_by_or_fail(a()).await.unwrap();
+    assert_eq!((row.stock, row.grade), (12, 3));
+    let ratio = product::Column::Ratio;
+    assert_eq!(products.increment(a(), ratio, 1.0).await.unwrap(), 1);
+    assert_eq!(products.find_one_by_or_fail(a()).await.unwrap().ratio, None);
+}
+
+/// OR-53: `save` inserts without a key, and with a key that no row has.
+#[tokio::test]
+async fn save_inserts() {
+    let (db, products) = products().await;
+    let first = sendable(products.save(item("a", 1))).await.unwrap();
+    let given = product::ActiveModel {
+        id: Set(40),
+        ..item("b", 2)
+    };
+    assert_eq!(products.save(given).await.unwrap().id, 40);
+    assert_ne!(first.id, 40);
+    assert_eq!(products.count().await.unwrap(), 2);
+
+    let members: Repository<membership::Entity, MainDb> = db.repository();
+    let row = |user_id, role: &str| membership::Model {
+        group_id: 1,
+        user_id,
+        role: role.to_owned(),
+    };
+    members.save(row(2, "owner")).await.unwrap();
+    members.save(row(3, "guest")).await.unwrap();
+    members.save(row(2, "guest")).await.unwrap();
+    assert_eq!(members.count().await.unwrap(), 2);
+    let found = members.find_one_by_id((1, 2)).await.unwrap().unwrap();
+    assert_eq!(found.role, "guest");
+}
+
+/// OR-54 and OR-55: `save` writes what differs, and runs the hooks only when it writes; `update_by` runs none.
+#[tokio::test]
+async fn save_updates_what_differs() {
+    let (_db, products) = products().await;
+    let mut row = products.insert(item("a", 1)).await.unwrap();
+    let saves = || product::SAVES.get();
+
+    let before = saves();
+    assert_eq!(products.save(row.clone()).await.unwrap(), row);
+    assert_eq!(saves(), before, "an equal model sends no UPDATE");
+    row.grade = 4;
+    assert_eq!(products.save(row.clone()).await.unwrap(), row);
+    assert_eq!(saves(), before + 1);
+
+    let other = product::ActiveModel {
+        stock: Set(50),
+        ..Default::default()
+    };
+    products.update_by(Condition::all(), other).await.unwrap();
+    assert_eq!(saves(), before + 1);
+    let mut renamed = row.into_active_model();
+    renamed.name = Set("b".to_owned());
+    renamed.ratio = NotSet;
+    let saved = products.save(renamed).await.unwrap();
+    assert_eq!(
+        (saved.name.as_str(), saved.stock, saved.grade),
+        ("b", 50, 4)
+    );
+    let unchanged = product::ActiveModel {
+        id: Unchanged(saved.id),
+        name: Set("b".to_owned()),
+        ..Default::default()
+    };
+    assert_eq!(products.save(unchanged).await.unwrap(), saved);
+    assert_eq!(saves(), before + 2);
+}
+
+/// OR-57: `upsert` inserts, then updates the set columns of the row with the same unique value.
+#[tokio::test]
+async fn upserting() {
+    let (_db, products) = products().await;
+    let name = [product::Column::Name];
+    let row = product::ActiveModel {
+        ratio: Set(Some(0.5)),
+        ..item("a", 1)
+    };
+    products.upsert([row], name).await.unwrap();
+    let first = products
+        .find_one_by_or_fail(Condition::all())
+        .await
+        .unwrap();
+    let again = product::ActiveModel {
+        id: Set(first.id + 10),
+        ..item("a", 9)
+    };
+    sendable(products.upsert([again], name)).await.unwrap();
+    let expected = product::Model {
+        stock: 9,
+        ..first.clone()
+    };
+    assert_eq!(
+        products.find().await.unwrap(),
+        std::slice::from_ref(&expected)
+    );
+
+    let only_name = product::ActiveModel {
+        name: Set("a".to_owned()),
+        ..Default::default()
+    };
+    products.upsert([only_name], name).await.unwrap();
+    assert_eq!(products.find().await.unwrap(), [expected]);
+
+    let error = products.upsert([item("b", 1)], []).await.unwrap_err();
+    assert!(error.to_string().contains("unique key"), "{error}");
+    assert_eq!(products.count().await.unwrap(), 1);
+}
+
+/// OR-52: the aggregates, exact for large integers, and `None` without a value.
+#[tokio::test]
+async fn aggregates() {
+    let (_db, products) = products().await;
+    let (stock, ratio, grade) = (
+        product::Column::Stock,
+        product::Column::Ratio,
+        product::Column::Grade,
+    );
+    let all = Condition::all;
+    assert_eq!(products.sum::<i64>(stock, all()).await.unwrap(), None);
+    assert_eq!(products.average(stock, all()).await.unwrap(), None);
+    assert_eq!(products.minimum::<i64>(stock, all()).await.unwrap(), None);
+
+    let large = 1_i64 << 53;
+    let rows = [item("a", large), item("b", 1)];
+    products.insert_many(rows).await.unwrap();
+    let sum = sendable(products.sum::<i64>(stock, all())).await.unwrap();
+    assert_eq!(sum, Some(large + 1));
+    assert_eq!(products.sum::<f64>(grade, all()).await.unwrap(), Some(2.0));
+    assert_eq!(products.average(grade, all()).await.unwrap(), Some(1.0));
+    let lowest = products.minimum::<i64>(stock, all()).await.unwrap();
+    assert_eq!(lowest, Some(1));
+    let last = products
+        .maximum::<String>(product::Column::Name, all())
+        .await
+        .unwrap();
+    assert_eq!(last.as_deref(), Some("b"));
+    assert!(products.maximum::<String>(stock, all()).await.is_err());
+    assert_eq!(products.sum::<f64>(ratio, all()).await.unwrap(), None);
+    assert_eq!(products.average(ratio, all()).await.unwrap(), None);
+    assert_eq!(products.maximum::<f64>(ratio, all()).await.unwrap(), None);
+}
+
+/// OR-52 and OR-60 in the statements: the types of the casts, and the locks. SQLite reads the row without a lock.
+#[tokio::test]
+async fn statements_of_aggregates_and_locks() {
+    for (backend, types) in [
+        (DbBackend::MySql, ["AS SIGNED", "AS DOUBLE)"]),
+        (DbBackend::Postgres, ["AS BIGINT", "AS DOUBLE PRECISION"]),
+    ] {
+        let connection = mock(backend, 2);
+        let products = on_mock(&connection);
+        let stock = product::Column::Stock;
+        products.sum::<i64>(stock, Condition::all()).await.unwrap();
+        products.average(stock, Condition::all()).await.unwrap();
+        drop(products);
+        let log = format!("{:?}", connection.into_transaction_log());
+        assert!(types.iter().all(|name| log.contains(name)), "{log}");
+    }
+    for (mode, clause) in [
+        (LockMode::PessimisticWrite, "FOR UPDATE"),
+        (LockMode::PessimisticRead, "FOR SHARE"),
+    ] {
+        let connection = mock(DbBackend::Postgres, 1);
+        let db: Db = Database::from_connection(connection.clone());
+        let tx = db.begin().await.unwrap();
+        let inside = tx.repository::<product::Entity>();
+        let found = inside.find_one_by_with_lock(Condition::all(), mode).await;
+        assert_eq!(found.unwrap(), None);
+        tx.commit().await.unwrap();
+        drop(db);
+        let log = format!("{:?}", connection.into_transaction_log());
+        assert!(log.contains(clause), "{log}");
+    }
+    let (db, products) = products().await;
+    let row = products.insert(item("a", 1)).await.unwrap();
+    let tx = db.begin().await.unwrap();
+    let found = sendable(
+        products
+            .with_transaction(&tx)
+            .find_one_by_with_lock(Condition::all(), LockMode::PessimisticWrite),
+    )
+    .await;
+    assert_eq!(found.unwrap(), Some(row));
+}
+
+/// Orders, which have lines.
+mod order {
+    use sea_orm::entity::prelude::*;
+
+    /// One order.
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "orders")]
+    pub struct Model {
+        /// The key.
+        #[sea_orm(primary_key)]
+        pub id: i64,
+    }
+
+    /// The relations of an order.
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {
+        /// The lines of the order.
+        #[sea_orm(has_many = "super::line::Entity")]
+        Line,
+    }
+
+    impl Related<super::line::Entity> for Entity {
+        /// Returns the relation to the lines.
+        fn to() -> RelationDef {
+            Relation::Line.def()
+        }
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// The lines of orders.
+mod line {
+    use sea_orm::entity::prelude::*;
+
+    /// One line.
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "lines")]
+    pub struct Model {
+        /// The key.
+        #[sea_orm(primary_key)]
+        pub id: i64,
+        /// The order, a foreign key.
+        pub order_id: i64,
+    }
+
+    /// The relations of a line.
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {
+        /// The order of the line.
+        #[sea_orm(
+            belongs_to = "super::order::Entity",
+            from = "Column::OrderId",
+            to = "super::order::Column::Id"
+        )]
+        Order,
+    }
+
+    impl Related<super::order::Entity> for Entity {
+        /// Returns the relation to the order.
+        fn to() -> RelationDef {
+            Relation::Order.def()
+        }
+    }
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// Relations without one query for each row: `load_many` and `load_one` of SeaORM on the rows of a repository.
+#[tokio::test]
+async fn loading_relations() {
+    let db = database().await;
+    for statement in [
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE lines (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL)",
+        "INSERT INTO orders (id) VALUES (1), (2), (3)",
+        "INSERT INTO lines (id, order_id) VALUES (10, 1), (11, 1), (12, 2)",
+    ] {
+        db.connection().execute_unprepared(statement).await.unwrap();
+    }
+    let orders: Repository<order::Entity, MainDb> = db.repository();
+    let lines: Repository<line::Entity, MainDb> = db.repository();
+    let rows = orders
+        .find_with(FindOptions::new().order_by_asc(order::Column::Id))
+        .await
+        .unwrap();
+    let loaded = rows
+        .load_many(line::Entity, lines.connection())
+        .await
+        .unwrap();
+    let counts: Vec<usize> = loaded.iter().map(Vec::len).collect();
+    assert_eq!(counts, [2, 1, 0]);
+    let all = lines.find().await.unwrap();
+    let parents = all
+        .load_one(order::Entity, orders.connection())
+        .await
+        .unwrap();
+    let ids: Vec<_> = parents.into_iter().map(|row| row.unwrap().id).collect();
+    assert_eq!(ids, [1, 1, 2]);
 }

@@ -8,12 +8,13 @@ mod common;
 
 use std::{future::pending, sync::Arc, time::Duration};
 
-use common::{Accounts, Db, MainDb, Users, account, database, named, names, user};
+use common::{Accounts, Db, MainDb, Users, account, database, item, named, names, product, user};
 use pravel::prelude::*;
-use pravel_orm::{OrmModule, sea_orm};
+use pravel_orm::{FindOptions, OrmModule, sea_orm};
 use pravel_testing::{Test, request};
 use sea_orm::{
-    EntityTrait, IntoActiveModel, IsolationLevel, Set, SqliteTransactionMode, TransactionOptions,
+    ColumnTrait, Condition, EntityTrait, IntoActiveModel, IsolationLevel, Set,
+    SqliteTransactionMode, TransactionOptions,
 };
 use tokio::sync::oneshot;
 
@@ -399,4 +400,32 @@ async fn without_with_transaction_changes_are_not_part_of_it() {
         })
         .await;
     assert_eq!(names(&db).await, ["Ada", "outside"]);
+}
+
+/// OR-44: the new methods see their own changes on `tx.repository`, and a rollback removes them.
+#[tokio::test]
+async fn a_repository_of_a_transaction() {
+    let db = database().await;
+    let tx = db.begin().await.unwrap();
+    let products = tx.repository::<product::Entity>();
+    let rows = [item("a", 1), item("b", 2)];
+    assert_eq!(products.insert_many(rows).await.unwrap(), 2);
+    let changes = product::ActiveModel {
+        grade: Set(5),
+        ..Default::default()
+    };
+    let changed = products.update_by(Condition::all(), changes).await.unwrap();
+    assert_eq!(changed, 2);
+    let stock = product::Column::Stock;
+    let taken = products.decrement(stock.gte(2), stock, 2).await.unwrap();
+    assert_eq!(taken, 1);
+    let found = products
+        .find_with(FindOptions::new().order_by_asc(product::Column::Id))
+        .await
+        .unwrap();
+    let seen: Vec<_> = found.iter().map(|row| (row.stock, row.grade)).collect();
+    assert_eq!(seen, [(1, 5), (0, 5)]);
+    tx.rollback().await.unwrap();
+    let after = db.repository::<product::Entity>().count().await.unwrap();
+    assert_eq!(after, 0);
 }

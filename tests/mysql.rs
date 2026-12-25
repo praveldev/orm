@@ -9,7 +9,10 @@ mod common;
 #[path = "common/server.rs"]
 mod server;
 
-use pravel_orm::sqlx;
+use common::{item, product};
+use pravel_orm::{Repository, sea_orm, sqlx};
+use sea_orm::{ColumnTrait, Condition, Set};
+use server::ServerDb;
 
 /// The tables of the tests.
 const SCHEMA: [&str; 2] = [
@@ -17,6 +20,60 @@ const SCHEMA: [&str; 2] = [
     "CREATE TABLE accounts (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, \
      FOREIGN KEY (user_id) REFERENCES users (id))",
 ];
+
+/// The table of the products.
+const PRODUCTS: [&str; 2] = [
+    "DROP TABLE IF EXISTS products",
+    "CREATE TABLE products (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, \
+     stock BIGINT NOT NULL DEFAULT 0, grade INT NOT NULL DEFAULT 1, ratio DOUBLE)",
+];
+
+/// OR-52, OR-57 and OR-58: `upsert`, the aggregates, and the count of a row that has the value already.
+#[tokio::test]
+#[ignore = "needs MYSQL_URL"]
+async fn upsert_aggregates_and_changed_rows() {
+    let (_tables, db) = server::fresh("MYSQL_URL", &PRODUCTS).await;
+    let products: Repository<product::Entity, ServerDb> = db.repository();
+    let name = [product::Column::Name];
+    let large = 1_i64 << 53;
+    products
+        .upsert([item("a", 1), item("b", 1)], name)
+        .await
+        .unwrap();
+    products.upsert([item("a", large)], name).await.unwrap();
+    let only_name = product::ActiveModel {
+        name: Set("a".to_owned()),
+        ..Default::default()
+    };
+    products.upsert([only_name], name).await.unwrap();
+    assert_eq!(products.count().await.unwrap(), 2);
+
+    let (stock, grade) = (product::Column::Stock, product::Column::Grade);
+    let all = Condition::all;
+    assert_eq!(
+        products.sum::<i64>(stock, all()).await.unwrap(),
+        Some(large + 1)
+    );
+    assert_eq!(products.sum::<f64>(grade, all()).await.unwrap(), Some(2.0));
+    assert_eq!(products.average(grade, all()).await.unwrap(), Some(1.0));
+    assert_eq!(
+        products.minimum::<i64>(stock, all()).await.unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        products.maximum::<i32>(grade, all()).await.unwrap(),
+        Some(1)
+    );
+    let ratio = product::Column::Ratio;
+    assert_eq!(products.sum::<f64>(ratio, all()).await.unwrap(), None);
+
+    let same = product::ActiveModel {
+        grade: Set(1),
+        ..Default::default()
+    };
+    let matched = products.update_by(stock.eq(1), same).await.unwrap();
+    assert_eq!(matched, 1);
+}
 
 /// Every method of a repository.
 #[tokio::test]

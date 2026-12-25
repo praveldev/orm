@@ -83,8 +83,56 @@ pub mod membership {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+/// Products, with columns of several types and a hook that counts.
+pub mod product {
+    use std::cell::Cell;
+
+    use sea_orm::entity::prelude::{async_trait, *};
+
+    thread_local! {
+        /// How often `before_save` ran on this thread; a test of `tokio::test` stays on one.
+        pub static SAVES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// One product.
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "products")]
+    pub struct Model {
+        /// The key, chosen by the database unless it is given.
+        #[sea_orm(primary_key)]
+        pub id: i64,
+        /// The name, unique.
+        pub name: String,
+        /// A 64-bit number.
+        pub stock: i64,
+        /// A 32-bit number.
+        pub grade: i32,
+        /// A number that may be missing.
+        pub ratio: Option<f64>,
+    }
+
+    /// No relations are declared.
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    #[async_trait::async_trait]
+    impl ActiveModelBehavior for ActiveModel {
+        /// Counts the call. Never fails.
+        async fn before_save<C: ConnectionTrait>(
+            self,
+            _db: &C,
+            _insert: bool,
+        ) -> Result<Self, DbErr> {
+            SAVES.set(SAVES.get() + 1);
+            Ok(self)
+        }
+    }
+}
+
 /// The tables in SQLite.
-pub const SCHEMA: [&str; 3] = [
+pub const SCHEMA: [&str; 4] = [
+    "CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, \
+     stock INTEGER NOT NULL DEFAULT 0, grade INTEGER NOT NULL DEFAULT 1, ratio DOUBLE PRECISION)",
     "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE)",
     "CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, \
      user_id INTEGER NOT NULL REFERENCES users (id))",
@@ -102,6 +150,18 @@ impl ModuleOptions for MainDb {
     /// Returns a database in memory with the tables.
     async fn create((): ()) -> Result<OrmOptions> {
         Ok(memory_options())
+    }
+}
+
+/// The repository of the products.
+pub type Products = Repository<product::Entity, MainDb>;
+
+/// Returns a new product with `name` and `stock`; the other columns get their defaults.
+pub fn item(name: &str, stock: i64) -> product::ActiveModel {
+    product::ActiveModel {
+        name: sea_orm::Set(name.to_owned()),
+        stock: sea_orm::Set(stock),
+        ..Default::default()
     }
 }
 

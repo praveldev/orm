@@ -6,6 +6,8 @@
 //! | `TypeOrmModule.forFeature([User])`, `@InjectRepository(User)` | [`Repository<E, O>`] in `providers` and in `constructor` |
 //! | `DataSource` | [`Database<O>`] |
 //! | `dataSource.transaction(..)`, `QueryRunner` | [`Database::transaction`], [`Database::begin`] and [`Transaction`] |
+//! | `find({ where, order, skip, take })`, `findAndCount` | [`Repository::find_with`] and [`Repository::find_and_count`] with [`FindOptions`] |
+//! | `manager.getRepository(User)` | [`Transaction::repository`] |
 //! | `dataSource.query`, `queryRunner.query` | [`Database::query`], `query_one`, `query_tuples`, `query_one_tuple` and `execute`, also on [`Transaction`] |
 //! | a filter for `QueryFailedError` | [`OrmExceptionFilter`] |
 //!
@@ -119,17 +121,20 @@
 //! # }
 //! ```
 
+mod aggregate;
 #[cfg(doctest)]
 mod compile_errors;
 mod connect;
 mod database;
 mod error;
 mod filter;
+mod find_options;
 mod module;
 mod options;
 mod repository;
 mod sql;
 mod transaction;
+mod write;
 
 /// What the file of an entity needs, and what a service needs to change rows: `use pravel_orm::prelude::*;`. It
 /// corresponds to the imports from `typeorm`, such as `import { Column, Entity } from 'typeorm'`.
@@ -158,15 +163,17 @@ mod transaction;
 pub mod prelude {
     pub use sea_orm;
     pub use sea_orm::entity::prelude::*;
-    pub use sea_orm::{FromQueryResult, IntoActiveModel, Set};
+    pub use sea_orm::{Condition, FromQueryResult, IntoActiveModel, Set};
 }
 
+pub use aggregate::Summable;
 pub use database::Database;
 pub use error::OrmError;
 pub use filter::OrmExceptionFilter;
+pub use find_options::FindOptions;
 pub use module::OrmModule;
 pub use options::OrmOptions;
-pub use repository::Repository;
+pub use repository::{LockMode, Repository};
 pub use sea_orm;
 pub use sqlx;
 pub use transaction::Transaction;

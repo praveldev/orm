@@ -1,4 +1,4 @@
-//! Mistakes that must not compile (OR-X1, X2, X4 to X6 and X13 to X17 of the spec), as doctests.
+//! Mistakes that must not compile (OR-X1, X2, X4 to X6 and X13 to X21 of the spec), as doctests.
 //!
 //! Each block is the valid program below with one mistake, but for OR-X13 to X17, which have their own:
 //!
@@ -312,6 +312,241 @@
 //!
 //! async fn use_them(db: Database<MainDb>) -> Result<()> {
 //!     db.execute("UPDATE users SET name = ?", ["Ada"]).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! The reading methods (OR-X18 to OR-X21), as the valid program and then with one mistake each:
+//!
+//! ```
+//! use pravel::prelude::*;
+//! use pravel_orm::{FindOptions, Repository, Transaction, prelude::*};
+//!
+//! mod user {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! mod account {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "accounts")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! /// The id of a user.
+//! #[derive(DerivePartialModel)]
+//! #[sea_orm(entity = "user::Entity")]
+//! pub struct Id { pub id: i64 }
+//!
+//! /// The id of a user, read from any row.
+//! #[derive(FromQueryResult)]
+//! pub struct Loose { pub id: i64 }
+//!
+//! async fn use_them(users: Repository<user::Entity, MainDb>, tx: Transaction<MainDb>) -> Result<()> {
+//!     users.find_with(FindOptions::new().order_by_asc(user::Column::Id)).await?;
+//!     users.with_transaction(&tx).find_one_by_with_lock(Condition::all(), pravel_orm::LockMode::PessimisticWrite).await?;
+//!     users.sum::<i64>(user::Column::Id, Condition::all()).await?;
+//!     users.find_as::<Id>(FindOptions::new()).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X18: a column of another entity in `order_by`, where the entity of the options follows from the repository.
+//!
+//! ```compile_fail,E0271
+//! use pravel::prelude::*;
+//! use pravel_orm::{FindOptions, Repository, Transaction, prelude::*};
+//!
+//! mod user {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! mod account {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "accounts")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! /// The id of a user.
+//! #[derive(DerivePartialModel)]
+//! #[sea_orm(entity = "user::Entity")]
+//! pub struct Id { pub id: i64 }
+//!
+//! /// The id of a user, read from any row.
+//! #[derive(FromQueryResult)]
+//! pub struct Loose { pub id: i64 }
+//!
+//! async fn use_them(users: Repository<user::Entity, MainDb>, tx: Transaction<MainDb>) -> Result<()> {
+//!     users.find_with(FindOptions::new().order_by_asc(account::Column::Id)).await?;
+//!     users.with_transaction(&tx).find_one_by_with_lock(Condition::all(), pravel_orm::LockMode::PessimisticWrite).await?;
+//!     users.sum::<i64>(user::Column::Id, Condition::all()).await?;
+//!     users.find_as::<Id>(FindOptions::new()).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X19: a lock outside a transaction.
+//!
+//! ```compile_fail,E0599
+//! use pravel::prelude::*;
+//! use pravel_orm::{FindOptions, Repository, Transaction, prelude::*};
+//!
+//! mod user {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! mod account {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "accounts")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! /// The id of a user.
+//! #[derive(DerivePartialModel)]
+//! #[sea_orm(entity = "user::Entity")]
+//! pub struct Id { pub id: i64 }
+//!
+//! /// The id of a user, read from any row.
+//! #[derive(FromQueryResult)]
+//! pub struct Loose { pub id: i64 }
+//!
+//! async fn use_them(users: Repository<user::Entity, MainDb>, tx: Transaction<MainDb>) -> Result<()> {
+//!     users.find_with(FindOptions::new().order_by_asc(user::Column::Id)).await?;
+//!     users.find_one_by_with_lock(Condition::all(), pravel_orm::LockMode::PessimisticWrite).await?;
+//!     users.sum::<i64>(user::Column::Id, Condition::all()).await?;
+//!     users.find_as::<Id>(FindOptions::new()).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X20: a sum as a type that no sum has.
+//!
+//! ```compile_fail,E0277
+//! use pravel::prelude::*;
+//! use pravel_orm::{FindOptions, Repository, Transaction, prelude::*};
+//!
+//! mod user {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! mod account {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "accounts")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! /// The id of a user.
+//! #[derive(DerivePartialModel)]
+//! #[sea_orm(entity = "user::Entity")]
+//! pub struct Id { pub id: i64 }
+//!
+//! /// The id of a user, read from any row.
+//! #[derive(FromQueryResult)]
+//! pub struct Loose { pub id: i64 }
+//!
+//! async fn use_them(users: Repository<user::Entity, MainDb>, tx: Transaction<MainDb>) -> Result<()> {
+//!     users.find_with(FindOptions::new().order_by_asc(user::Column::Id)).await?;
+//!     users.with_transaction(&tx).find_one_by_with_lock(Condition::all(), pravel_orm::LockMode::PessimisticWrite).await?;
+//!     users.sum::<String>(user::Column::Id, Condition::all()).await?;
+//!     users.find_as::<Id>(FindOptions::new()).await?;
+//!     Ok(())
+//! }
+//! # fn main() {}
+//! ```
+//!
+//! OR-X21: `find_as` with a type that is no partial model.
+//!
+//! ```compile_fail,E0277
+//! use pravel::prelude::*;
+//! use pravel_orm::{FindOptions, Repository, Transaction, prelude::*};
+//!
+//! mod user {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "users")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! mod account {
+//!     use pravel_orm::prelude::*;
+//!     #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+//!     #[sea_orm(table_name = "accounts")]
+//!     pub struct Model { #[sea_orm(primary_key)] pub id: i64 }
+//!     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+//!     pub enum Relation {}
+//!     impl ActiveModelBehavior for ActiveModel {}
+//! }
+//!
+//! pub struct MainDb;
+//!
+//! /// The id of a user.
+//! #[derive(DerivePartialModel)]
+//! #[sea_orm(entity = "user::Entity")]
+//! pub struct Id { pub id: i64 }
+//!
+//! /// The id of a user, read from any row.
+//! #[derive(FromQueryResult)]
+//! pub struct Loose { pub id: i64 }
+//!
+//! async fn use_them(users: Repository<user::Entity, MainDb>, tx: Transaction<MainDb>) -> Result<()> {
+//!     users.find_with(FindOptions::new().order_by_asc(user::Column::Id)).await?;
+//!     users.with_transaction(&tx).find_one_by_with_lock(Condition::all(), pravel_orm::LockMode::PessimisticWrite).await?;
+//!     users.sum::<i64>(user::Column::Id, Condition::all()).await?;
+//!     users.find_as::<Loose>(FindOptions::new()).await?;
 //!     Ok(())
 //! }
 //! # fn main() {}

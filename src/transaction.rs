@@ -3,10 +3,12 @@
 use std::marker::PhantomData;
 
 use pravel::Result;
-use sea_orm::{DatabaseTransaction, FromQueryResult, TryGetableMany, Value};
+use sea_orm::{
+    DatabaseExecutor, DatabaseTransaction, EntityTrait, FromQueryResult, TryGetableMany, Value,
+};
 use sqlx::SqlSafeStr;
 
-use crate::sql;
+use crate::{Repository, sql};
 
 /// A transaction on the database of `O` (a `QueryRunner` that has begun a transaction). Dropping it without
 /// [`Transaction::commit`] rolls it back.
@@ -28,6 +30,12 @@ impl<O> Transaction<O> {
     /// Their values are not checked: on SQLite and PostgreSQL, a `u64` above `i64::MAX` makes them panic.
     pub fn connection(&self) -> &DatabaseTransaction {
         &self.inner
+    }
+
+    /// Returns the repository of `E` in this transaction (`manager.getRepository`), for code that has no repository
+    /// to pass to [`Repository::with_transaction`].
+    pub fn repository<E: EntityTrait>(&self) -> Repository<E, O, DatabaseExecutor<'_>> {
+        Repository::new(DatabaseExecutor::Transaction(&self.inner))
     }
 
     /// Runs plain SQL in this transaction and returns every row as a `T`, filled by the names of the columns

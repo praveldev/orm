@@ -4,11 +4,28 @@ use std::{marker::PhantomData, sync::Arc};
 
 use pravel::{Injectable, Result};
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseConnection, DatabaseExecutor, EntityTrait,
-    IntoActiveModel, PaginatorTrait, PrimaryKeyTrait, QueryFilter, sea_query::IntoCondition,
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, DatabaseExecutor, DbErr, EntityTrait,
+    IntoActiveModel, PaginatorTrait, PartialModelTrait, PrimaryKeyTrait, QueryFilter, QuerySelect,
+    SelectExt,
+    sea_query::{IntoCondition, LockType},
 };
 
-use crate::{Database, Transaction, sql::Checked};
+use crate::{Database, FindOptions, Transaction, sql::Checked};
+
+/// How a row is locked until the end of the transaction (`lock: { mode }`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LockMode {
+    /// Others can read and lock it in the same way, but not change it (`pessimistic_read`, `FOR SHARE`).
+    PessimisticRead,
+    /// Nobody else can lock or change it (`pessimistic_write`, `FOR UPDATE`).
+    PessimisticWrite,
+}
+
+/// Returns the error of a lookup that found no row of `E`. It names the table and no value of the filter.
+fn no_row<E: EntityTrait>() -> DbErr {
+    DbErr::RecordNotFound(format!("no row of `{}` matches", E::default().table_name()))
+}
 
 /// The rows of one entity (`Repository<User>`). List it in `providers`: `providers = [Repository<User, MainDb>]`.
 /// `E` is the SeaORM `Entity` of the table, usually imported as `User`, and `O` the marker of its database.
@@ -69,7 +86,7 @@ where
     }
 
     /// Returns the connection that the methods of the repository use, which refuses what would panic.
-    fn checked(&self) -> Checked<'_, C> {
+    pub(crate) fn checked(&self) -> Checked<'_, C> {
         Checked(&self.connection)
     }
 
@@ -110,6 +127,68 @@ where
         E::Model: Sync,
     {
         Ok(E::find().filter(filter).count(&self.checked()).await?)
+    }
+
+    /// Returns the rows that `options` describe (`find({ where, order, skip, take })`).
+    pub async fn find_with(&self, options: FindOptions<E>) -> Result<Vec<E::Model>> {
+        Ok(options.into_select().all(&self.checked()).await?)
+    }
+
+    /// Returns the first row that `options` describe, or `None` (`findOne({ where, order })`). `take` has no effect.
+    pub async fn find_one_with(&self, options: FindOptions<E>) -> Result<Option<E::Model>> {
+        Ok(options.into_select().one(&self.checked()).await?)
+    }
+
+    /// Returns the rows that `options` describe, and how many match without `skip` and `take` (`findAndCount`). These
+    /// are two queries: a row that is written between them can make them differ. In a transaction of the isolation
+    /// level `RepeatableRead` they agree.
+    pub async fn find_and_count(&self, options: FindOptions<E>) -> Result<(Vec<E::Model>, u64)>
+    where
+        E::Model: Sync,
+    {
+        let matching = options.matching();
+        let rows = self.find_with(options).await?;
+        let count = matching.count(&self.checked()).await?;
+        Ok((rows, count))
+    }
+
+    /// Reads only the columns that `T` has (`select`). `T` derives `DerivePartialModel` with
+    /// `#[sea_orm(entity = "Entity")]`; a field that is no column of the entity does not compile. Fails when a column
+    /// does not fit its field.
+    pub async fn find_as<T: PartialModelTrait>(&self, options: FindOptions<E>) -> Result<Vec<T>> {
+        let select = options.into_select().into_partial_model::<T>();
+        Ok(select.all(&self.checked()).await?)
+    }
+
+    /// Like [`find_as`](Self::find_as) for the first row, or `None` (`findOne({ select })`). `take` has no effect.
+    pub async fn find_one_as<T: PartialModelTrait>(
+        &self,
+        options: FindOptions<E>,
+    ) -> Result<Option<T>> {
+        let select = options.into_select().into_partial_model::<T>();
+        Ok(select.one(&self.checked()).await?)
+    }
+
+    /// Returns one row that matches (`findOneByOrFail`). Fails with `DbErr::RecordNotFound` without one, which
+    /// [`OrmExceptionFilter`](crate::OrmExceptionFilter) answers with 404.
+    pub async fn find_one_by_or_fail(&self, filter: impl IntoCondition) -> Result<E::Model> {
+        let found = self.find_one_by(filter).await?;
+        Ok(found.ok_or_else(no_row::<E>)?)
+    }
+
+    /// Returns the row with this primary key (`findOneByOrFail({ id })`). Fails with `DbErr::RecordNotFound` without
+    /// one, which [`OrmExceptionFilter`](crate::OrmExceptionFilter) answers with 404.
+    pub async fn find_one_by_id_or_fail(
+        &self,
+        id: impl Into<<E::PrimaryKey as PrimaryKeyTrait>::ValueType>,
+    ) -> Result<E::Model> {
+        let found = self.find_one_by_id(id).await?;
+        Ok(found.ok_or_else(no_row::<E>)?)
+    }
+
+    /// Says whether a row matches (`existsBy`). Reads no row.
+    pub async fn exists_by(&self, filter: impl IntoCondition) -> Result<bool> {
+        Ok(E::find().filter(filter).exists(&self.checked()).await?)
     }
 
     /// Inserts a row and returns it with what the database filled in (`insert`, and `save` of a new row). Takes a
@@ -166,5 +245,25 @@ where
             .exec(&self.checked())
             .await?;
         Ok(deleted.rows_affected)
+    }
+}
+
+impl<E: EntityTrait, O: 'static> Repository<E, O, DatabaseExecutor<'_>> {
+    /// Returns one row that matches and locks it until the transaction ends, or `None`
+    /// (`findOne({ where, lock: { mode } })`). Waits while another transaction holds the lock. It exists only on a
+    /// repository inside a transaction, because a lock outside of one ends with the statement.
+    ///
+    /// SQLite has no locks of rows: there it reads the row as [`find_one_by`](Self::find_one_by) does.
+    pub async fn find_one_by_with_lock(
+        &self,
+        filter: impl IntoCondition,
+        mode: LockMode,
+    ) -> Result<Option<E::Model>> {
+        let lock = match mode {
+            LockMode::PessimisticRead => LockType::Share,
+            LockMode::PessimisticWrite => LockType::Update,
+        };
+        let select = E::find().filter(filter).lock(lock);
+        Ok(select.one(&self.checked()).await?)
     }
 }

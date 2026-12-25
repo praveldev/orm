@@ -11,14 +11,14 @@ mod server;
 
 use std::time::Duration;
 
-use common::{capture_log, log};
+use common::{capture_log, item, log, product};
 use pravel::prelude::*;
 use pravel_orm::{
-    Database, OrmError, OrmExceptionFilter, OrmModule, OrmOptions, prelude::FromQueryResult,
-    sea_orm, sqlx,
+    Database, LockMode, OrmError, OrmExceptionFilter, OrmModule, OrmOptions, Repository,
+    prelude::FromQueryResult, sea_orm, sqlx,
 };
 use pravel_testing::{Test, request};
-use sea_orm::{ConnectionTrait, DbErr, sea_query::ArrayType};
+use sea_orm::{ColumnTrait, Condition, ConnectionTrait, DbErr, sea_query::ArrayType};
 use serde_json::{Value, json};
 use server::ServerDb;
 
@@ -27,6 +27,118 @@ const SCHEMA: [&str; 2] = [
     "CREATE TABLE users (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
     "CREATE TABLE accounts (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users (id))",
 ];
+
+/// The table of the products.
+const PRODUCTS: [&str; 2] = [
+    "DROP TABLE IF EXISTS products",
+    "CREATE TABLE products (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE, \
+     stock BIGINT NOT NULL DEFAULT 0, grade INTEGER NOT NULL DEFAULT 1, ratio DOUBLE PRECISION)",
+];
+
+/// OR-59: of twenty calls at the same time on a stock of five, exactly five take one.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_decrement_never_takes_more_than_there_is() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &PRODUCTS).await;
+    let products: Repository<product::Entity, ServerDb> = db.repository();
+    products.insert(item("a", 5)).await.unwrap();
+    let calls: Vec<_> = (0..20)
+        .map(|_| {
+            let products: Repository<product::Entity, ServerDb> = db.repository();
+            tokio::spawn(async move {
+                let stock = product::Column::Stock;
+                products.decrement(stock.gte(1), stock, 1).await.unwrap()
+            })
+        })
+        .collect();
+    let mut taken = 0;
+    for call in calls {
+        taken += call.await.unwrap();
+    }
+    assert_eq!(taken, 5);
+    assert_eq!(
+        products
+            .find_one_by_or_fail(Condition::all())
+            .await
+            .unwrap()
+            .stock,
+        0
+    );
+}
+
+/// OR-60: a second lock of a row waits until the first transaction ends.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_second_lock_waits() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &PRODUCTS).await;
+    let products: Repository<product::Entity, ServerDb> = db.repository();
+    products.insert(item("a", 1)).await.unwrap();
+    let holder = db.begin().await.unwrap();
+    holder
+        .repository::<product::Entity>()
+        .find_one_by_with_lock(Condition::all(), LockMode::PessimisticWrite)
+        .await
+        .unwrap();
+    let waiting = tokio::spawn({
+        let db = db.clone();
+        async move {
+            db.transaction(async |tx| {
+                tx.repository::<product::Entity>()
+                    .find_one_by_with_lock(Condition::all(), LockMode::PessimisticWrite)
+                    .await
+            })
+            .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished());
+    holder.commit().await.unwrap();
+    assert!(waiting.await.unwrap().unwrap().is_some());
+}
+
+/// OR-52: the aggregates of `bigint`, `integer` and `double precision`, and an `i64` added to an `integer`.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn aggregates_of_the_types_of_the_server() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &PRODUCTS).await;
+    let products: Repository<product::Entity, ServerDb> = db.repository();
+    let (stock, grade, ratio) = (
+        product::Column::Stock,
+        product::Column::Grade,
+        product::Column::Ratio,
+    );
+    let all = Condition::all;
+    assert_eq!(products.sum::<i64>(stock, all()).await.unwrap(), None);
+    let large = 1_i64 << 53;
+    let mut first = item("a", large);
+    first.ratio = sea_orm::Set(Some(0.5));
+    let mut second = item("b", 1);
+    second.ratio = sea_orm::Set(None);
+    products.insert_many([first, second]).await.unwrap();
+    assert_eq!(products.increment(all(), grade, 2_i64).await.unwrap(), 2);
+
+    assert_eq!(
+        products.sum::<i64>(stock, all()).await.unwrap(),
+        Some(large + 1)
+    );
+    assert_eq!(products.sum::<i64>(grade, all()).await.unwrap(), Some(6));
+    assert_eq!(products.sum::<f64>(ratio, all()).await.unwrap(), Some(0.5));
+    assert_eq!(products.average(grade, all()).await.unwrap(), Some(3.0));
+    assert_eq!(products.average(ratio, all()).await.unwrap(), Some(0.5));
+    assert!(products.average(stock, all()).await.unwrap().is_some());
+    assert_eq!(
+        products.minimum::<i64>(stock, all()).await.unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        products.maximum::<i32>(grade, all()).await.unwrap(),
+        Some(3)
+    );
+    assert_eq!(
+        products.maximum::<f64>(ratio, all()).await.unwrap(),
+        Some(0.5)
+    );
+}
 
 /// Every method of a repository.
 #[tokio::test]
