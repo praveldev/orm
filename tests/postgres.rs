@@ -6,12 +6,19 @@
 #![allow(clippy::unwrap_used)]
 
 #[cfg(feature = "migrations")]
+#[path = "common/entities.rs"]
+#[macro_use]
+mod entities;
+#[cfg(feature = "migrations")]
 #[path = "common/commands.rs"]
 mod commands;
 mod common;
 #[cfg(feature = "migrations")]
 #[path = "common/migrations.rs"]
 mod migrations;
+#[cfg(feature = "migrations")]
+#[path = "common/schema_commands.rs"]
+mod schema_commands;
 #[path = "common/server.rs"]
 mod server;
 
@@ -904,7 +911,7 @@ version!(grouped, #[sea_orm(unique_key = "name")]);
 #[ignore = "needs DATABASE_URL"]
 async fn synchronize_removes_unique_keys() {
     let (_tables, db) = server::fresh("DATABASE_URL", &["DROP TABLE IF EXISTS sync_people"]).await;
-    let start = async |register: fn(sea_orm::SchemaBuilder) -> sea_orm::SchemaBuilder| {
+    let start = async |register: fn(pravel_orm::Entities) -> pravel_orm::Entities| {
         let options = OrmOptions::new(server::url())
             .retry_attempts(1)
             .synchronize(register);
@@ -914,7 +921,7 @@ async fn synchronize_removes_unique_keys() {
     for (first, second) in [
         // A constraint that was made with the table.
         (
-            (|s| s.register(unique::Entity)) as fn(sea_orm::SchemaBuilder) -> _,
+            (|s| s.register(unique::Entity)) as fn(pravel_orm::Entities) -> _,
             None,
         ),
         // The index of a group.
@@ -922,7 +929,7 @@ async fn synchronize_removes_unique_keys() {
         // The index that `synchronize` adds to a column that exists.
         (
             |s| s.register(plain::Entity),
-            Some((|s| s.register(unique::Entity)) as fn(sea_orm::SchemaBuilder) -> _),
+            Some((|s| s.register(unique::Entity)) as fn(pravel_orm::Entities) -> _),
         ),
     ] {
         db.connection()
@@ -965,7 +972,7 @@ async fn synchronize_leaves_other_schemas_alone() {
         ],
     )
     .await;
-    let start = async |register: fn(sea_orm::SchemaBuilder) -> sea_orm::SchemaBuilder| {
+    let start = async |register: fn(pravel_orm::Entities) -> pravel_orm::Entities| {
         let options = OrmOptions::new(server::url())
             .retry_attempts(1)
             .connect_options(|options| {
@@ -1032,4 +1039,71 @@ async fn a_failing_migration_leaves_nothing() {
         (code, &answer["migrations"]),
         (0, &serde_json::json!(["m2_second"]))
     );
+}
+
+/// The commands of the schema on a server.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn the_tables_of_the_entities() {
+    let clean = [
+        "DROP TABLE IF EXISTS cli_books",
+        "DROP TABLE IF EXISTS \"cli_authors {x}\"",
+        "DROP TABLE IF EXISTS cli_every",
+        "DROP TYPE IF EXISTS cli_mood",
+    ];
+    let (_tables, db) = server::fresh("DATABASE_URL", &clean).await;
+    schema_commands::the_tables_of_the_entities(db.connection()).await;
+}
+
+/// CO23 on a server: in a schema of its own, so that nothing else of the database is touched.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn drop_deletes_the_tables_of_the_schema() {
+    let setup = [
+        "DROP SCHEMA IF EXISTS cli_drop CASCADE",
+        "CREATE SCHEMA cli_drop",
+        "CREATE TYPE cli_drop.colour AS ENUM ('red')",
+        "CREATE TABLE cli_drop.a (id int PRIMARY KEY, c cli_drop.colour)",
+        "CREATE TABLE cli_drop.b (a int REFERENCES cli_drop.a (id))",
+    ];
+    let (_tables, _db) = server::fresh("DATABASE_URL", &setup).await;
+    schema_commands::drop_in_schema("cli_drop").await;
+}
+
+/// The tables of the tests of the foreign keys and long names, dropped.
+#[cfg(feature = "migrations")]
+const KEYS: [&str; 4] = [
+    "DROP TABLE IF EXISTS k_orders",
+    "DROP TABLE IF EXISTS k_long_names_of_a_table",
+    "DROP TABLE IF EXISTS k_users",
+    "DROP TABLE IF EXISTS k_customers",
+];
+
+/// `migration:generate` writes no key under a name that another key has.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_key_under_a_taken_name() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &KEYS).await;
+    schema_commands::a_key_under_a_taken_name(db.connection()).await;
+}
+
+/// A renamed column that a key refers to does not add the key again.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_renamed_referenced_column() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &KEYS).await;
+    schema_commands::a_renamed_referenced_column(db.connection()).await;
+}
+
+/// Names longer than 63 bytes are not created again.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn names_that_postgres_cuts() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &KEYS).await;
+    schema_commands::names_that_are_cut(db.connection()).await;
 }

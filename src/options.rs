@@ -3,8 +3,6 @@
 use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use pravel::{BoxFuture, Result};
-#[cfg(feature = "synchronize")]
-use sea_orm::SchemaBuilder;
 use sea_orm::{ConnectOptions, DatabaseConnection};
 
 use crate::connect::kind_of;
@@ -28,9 +26,9 @@ pub(crate) type Configure = Arc<dyn Fn(&mut ConnectOptions) + Send + Sync>;
 pub(crate) type Migrations =
     Arc<dyn Fn(DatabaseConnection) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
-/// The entities of `synchronize`.
-#[cfg(feature = "synchronize")]
-pub(crate) type Register = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
+/// The entities of `entities` and `synchronize`.
+#[cfg(any(feature = "migrations", feature = "synchronize"))]
+pub(crate) type Register = Arc<dyn Fn(crate::Entities) -> crate::Entities + Send + Sync>;
 
 /// How to connect to one database (the options of `TypeOrmModule.forRoot`). `Debug` writes the kind of database and
 /// the limits, never the URL.
@@ -47,8 +45,11 @@ pub struct OrmOptions {
     pub(crate) migrations: Option<Migrations>,
     #[cfg(feature = "migrations")]
     pub(crate) migrator: Option<Arc<dyn crate::migrations::AnyMigrator>>,
+    #[cfg(any(feature = "migrations", feature = "synchronize"))]
+    pub(crate) entities: Option<Register>,
+    /// Whether the start of the application creates what the tables lack.
     #[cfg(feature = "synchronize")]
-    pub(crate) synchronize: Option<Register>,
+    pub(crate) synchronize: bool,
 }
 
 impl OrmOptions {
@@ -66,8 +67,10 @@ impl OrmOptions {
             migrations: None,
             #[cfg(feature = "migrations")]
             migrator: None,
+            #[cfg(any(feature = "migrations", feature = "synchronize"))]
+            entities: None,
             #[cfg(feature = "synchronize")]
-            synchronize: None,
+            synchronize: false,
         }
     }
 
@@ -166,6 +169,18 @@ impl OrmOptions {
             .migrations_run(|db| async move { migrate::<M>(&db, Direction::Up).await })
     }
 
+    /// Lists the entities of this database and changes nothing (`entities`). `pravel migration:generate` compares them
+    /// with the tables. List every entity: a table without one is only named, never dropped.
+    /// `.entities(|list| list.register(User).register(Order))`. The last call of this and `synchronize` is the list.
+    #[cfg(any(feature = "migrations", feature = "synchronize"))]
+    pub fn entities(
+        mut self,
+        register: impl Fn(crate::Entities) -> crate::Entities + Send + Sync + 'static,
+    ) -> Self {
+        self.entities = Some(Arc::new(register));
+        self
+    }
+
     /// Creates what the tables of the listed entities lack at the start: tables, columns, unique keys, indexes and
     /// foreign keys (`synchronize`). **For development and tests only.** It runs after
     /// [`migrations_run`](Self::migrations_run), and an error stops the start.
@@ -188,10 +203,10 @@ impl OrmOptions {
     #[cfg(feature = "synchronize")]
     pub fn synchronize(
         mut self,
-        register: impl Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync + 'static,
+        register: impl Fn(crate::Entities) -> crate::Entities + Send + Sync + 'static,
     ) -> Self {
-        self.synchronize = Some(Arc::new(register));
-        self
+        self.synchronize = true;
+        self.entities(register)
     }
 }
 
@@ -208,7 +223,7 @@ impl fmt::Debug for OrmOptions {
             .field("logging", &self.logging)
             .field("migrations_run", &self.migrations.is_some());
         #[cfg(feature = "synchronize")]
-        debug.field("synchronize", &self.synchronize.is_some());
+        debug.field("synchronize", &self.synchronize);
         debug.finish_non_exhaustive()
     }
 }

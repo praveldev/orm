@@ -29,6 +29,9 @@ error[E0599]: the method `from` exists for struct `RelationBuilder<note::Entity,
    = note: found the following associated functions; to be used as methods, functions must have a `self` parameter
 note: the candidate is defined in the trait `From`
   --> $RUST/core/src/convert/mod.rs
+   |
+   |     fn from(value: T) -> Self;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: the following trait bounds were not satisfied:
            `Dto: EntityTrait`
 note: the trait `EntityTrait` must be implemented

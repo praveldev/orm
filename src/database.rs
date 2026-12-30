@@ -289,8 +289,10 @@ async fn prepare(connection: &DatabaseConnection, options: &OrmOptions) -> Resul
         migrate(connection.clone()).await?;
     }
     #[cfg(feature = "synchronize")]
-    if let Some(register) = &options.synchronize {
-        crate::synchronize::run(connection, register).await?;
+    if let Some(register) = options.entities.as_ref().filter(|_| options.synchronize) {
+        crate::synchronize::synchronize(connection, register, true)
+            .await
+            .1?;
     }
     Ok(())
 }

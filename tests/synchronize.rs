@@ -7,8 +7,8 @@
 mod common;
 
 use common::{Folder, MainDb};
-use pravel_orm::{Database, OrmOptions, sea_orm};
-use sea_orm::{ConnectionTrait, SchemaBuilder};
+use pravel_orm::{Database, Entities, OrmOptions, sea_orm};
+use sea_orm::ConnectionTrait;
 
 /// Declares one version of the table `people`, with a key and these fields.
 macro_rules! version {
@@ -100,7 +100,7 @@ version!(clash {
 });
 
 /// The entities of one start.
-type Register = fn(SchemaBuilder) -> SchemaBuilder;
+type Register = fn(Entities) -> Entities;
 
 /// Starts on the database of `url` with these entities.
 async fn start(url: &str, register: Register) -> Result<Database<MainDb>, String> {
@@ -173,7 +173,7 @@ async fn a_unique_column_stays() {
     let unique: Register = |s| s.register(unique::Entity);
     for (name, second) in [
         ("sync-unique-stays", unique),
-        ("sync-unique-removed", |s: SchemaBuilder| {
+        ("sync-unique-removed", |s: Entities| {
             s.register(plain::Entity)
         }),
     ] {

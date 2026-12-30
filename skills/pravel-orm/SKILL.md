@@ -342,7 +342,7 @@ async fn main() -> std::process::ExitCode {
 }
 ```
 
-`cargo run --example orm -- migration:show | migration:run | migration:revert [--database <marker>] [--json]`. The same tool has `query` (below). There is no `pravel migration:..` command yet, and no command that writes a migration: write the file and add it to the `Migrator`.
+`pravel migration:create <name>` writes an empty migration and adds it to the `Migrator`; `pravel migration:run | revert | show` and `pravel query` come with the same release of the CLI. They run `cargo run --example orm -- migration:show | migration:run | migration:revert [--database <marker>] [--json]`, the tool that also has `query` (below). `pravel migration:generate` and `pravel schema:*` follow in the CLI: until then run them through `cargo run --example orm -- ..`.
 
 - The options of the database name the migrations: `.migrations::<Migrator>()` also runs them at the start of the application, `.migrator::<Migrator>()` does not.
 - The first line names the database, and says `not on this machine` (`"remote": true`) for a server elsewhere. **`revert` always needs the word of the user, unless the database is known to be for development; so does `run` on a database elsewhere.** `on this machine` is no proof: `localhost` can be a tunnel to another server (`ssh`, `kubectl port-forward`, a cloud proxy).
@@ -360,6 +360,24 @@ async fn main() -> std::process::ExitCode {
 | `Migration file of version .. is missing` | wrong branch or database; do not edit the table of migrations |
 | `ran after .., but is before it in the list` | look at `applied_at` first (the times are from the clocks of the machines that ran them); move it to the end of the list only if it has run nowhere else; else a migration that undoes it |
 | `two migrations are named` | one name each; `DeriveMigrationName` takes the file name |
+
+## Schema commands
+
+Same tool, `examples/orm.rs`. List the entities in the options: `.entities(|list| list.register(User).register(Order))` (the list of `synchronize` counts too).
+
+| Command | Does |
+|---|---|
+| `schema:log` | prints what the next two would do; changes nothing. Run it first |
+| `migration:generate [--check]` | prints `up` and `down` statements for what the tables lack; additions only; changes nothing |
+| `schema:sync` | creates what the tables lack, without a migration; for development |
+| `schema:drop` | lists the tables; with `--confirm <database>` deletes all of them, on this machine only |
+
+- What is printed as `-- left out: ..` is not in the statements: write it in a migration of your own.
+- **Never add `--confirm`, `--allow-drops` or `--beside-migrations` without the word of the user.** `schema:drop` deletes all data, and `localhost` can be a tunnel to a real server.
+- A refusal prints the whole command that would do it: show it to the user, do not run it on your own.
+- **Ask before `schema:sync`, `schema:drop`, and before any of the four on a database that is not known to be for development.**
+- The `down` statements of `migration:generate` delete data; do not run them with `up`.
+- SQLite and PostgreSQL only; on MySQL the four commands stop before connecting.
 
 ## Looking at data
 

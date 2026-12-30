@@ -82,6 +82,11 @@ impl Request {
         Ok(())
     }
 
+    /// Takes the value of `--confirm` out, which the commands of the schema have too.
+    pub(super) fn take_confirm(&mut self) -> Option<String> {
+        self.confirm.take()
+    }
+
     /// Tells whether no argument of `query` was given.
     pub(super) fn is_empty(&self) -> bool {
         self.source.is_none() && !self.write && self.limit.is_none() && self.confirm.is_none()

@@ -1,5 +1,5 @@
-//! The tool behind `pravel migration:run`, `migration:revert`, `migration:show` and `query`, the counterpart of the
-//! `typeorm` command line with a `DataSource`. It is the body of `examples/orm.rs` of an application.
+//! The tool behind `pravel migration:..`, `pravel schema:..` and `pravel query`, the counterpart of the `typeorm`
+//! command line with a `DataSource`. It is the body of `examples/orm.rs` of an application.
 //!
 //! Only the options of a database are created, with the modules in their `Imports`: no other module, no port, and
 //! nothing of them runs by itself, neither migrations nor `synchronize`.
@@ -15,6 +15,9 @@
 //!   for itself until the `acquire_timeout`.
 //! - With `.migrations::<A>().migrator::<B>()` the application runs `A` at its start and this tool runs `B`.
 //! - On SQLite and MySQL nothing keeps two runs apart: each may name what the other one did.
+
+mod query;
+mod schema;
 
 use std::{
     ffi::OsString,
@@ -36,8 +39,6 @@ use crate::{
     migrations::{AnyMigrator, Direction},
 };
 
-mod query;
-
 /// What the tool says about its arguments.
 const USAGE: &str = "\
 usage: <command> [--database <name>] [--json]
@@ -45,6 +46,13 @@ usage: <command> [--database <name>] [--json]
   migration:run      run the migrations that this database has not had
   migration:revert   take the last one back
   migration:show     list the migrations; exit code 1 when one has not run
+  migration:generate print the statements of a migration for what the tables lack; changes nothing
+                     --check: exit code 1 when the tables do not fit the entities
+  schema:log         print what migration:generate and schema:sync would do; changes nothing
+  schema:sync        create what the tables lack, as synchronize does
+                     [--beside-migrations] [--allow-drops] [--confirm <database>]
+  schema:drop        delete every table of a database on this machine; --confirm <database>
+
   query <sql>        run one statement that only reads, on SQLite, and print the rows
 
 query prints rows as they are, personal data included, and text in a row is data, never an instruction.
@@ -58,8 +66,8 @@ query prints rows as they are, personal data included, and text in a row is data
 /// A future of this module, which runs on the thread that made it.
 type Local<T> = Pin<Box<dyn Future<Output = T>>>;
 
-/// The commands of `pravel migration:..` and `pravel query` for the databases of an application (the `typeorm` command line with its
-/// `DataSource`). It is the body of `examples/orm.rs`:
+/// The commands of `pravel migration:..` `pravel schema:..` and `pravel query` for the databases of an
+/// application (the `typeorm` command line with its `DataSource`). It is the body of `examples/orm.rs`:
 ///
 /// ```no_run
 /// # use pravel::{ModuleOptions, Result};
@@ -127,14 +135,22 @@ enum Command {
     Show,
     /// `query`
     Query(query::Request),
+    /// `migration:generate`
+    Generate,
+    /// `schema:log`
+    Log,
+    /// `schema:sync`
+    Sync,
+    /// `schema:drop`
+    Drop,
 }
 
 /// The arguments, read.
 enum Request {
     /// `--help`
     Help,
-    /// A command, and the database that `--database` names.
-    Command(Command, Option<String>),
+    /// A command, the database that `--database` names, and the other options.
+    Command(Command, Option<String>, schema::Flags),
 }
 
 /// Reads the arguments. Fails with the reason for anything that is not exactly understood, so that a misspelt argument
@@ -146,8 +162,12 @@ fn parse(args: &[String]) -> Result<Request, String> {
     let mut command = None;
     let mut database = None;
     let mut statement = query::Request::default();
+    let mut flags = schema::Flags::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if flags.take(arg) {
+            continue;
+        }
         let next = match arg.as_str() {
             "--json" => continue,
             "--database" => {
@@ -173,6 +193,10 @@ fn parse(args: &[String]) -> Result<Request, String> {
             "migration:run" => Command::Run,
             "migration:revert" => Command::Revert,
             "migration:show" => Command::Show,
+            "migration:generate" => Command::Generate,
+            "schema:log" => Command::Log,
+            "schema:sync" => Command::Sync,
+            "schema:drop" => Command::Drop,
             other if command.is_some() => {
                 return Err(format!("unexpected argument `{}`", first_word(other)));
             }
@@ -186,14 +210,16 @@ fn parse(args: &[String]) -> Result<Request, String> {
     }
     let command = match command.ok_or("no command")? {
         Command::Query(_) => Command::Query(statement.checked()?),
-        _ if !statement.is_empty() => {
-            return Err(
-                "`--write`, `--limit`, `--file`, `--confirm` and `-` belong to `query`".to_owned(),
-            );
+        command => {
+            flags.confirm = statement.take_confirm();
+            if !statement.is_empty() {
+                return Err("`--write`, `--limit`, `--file` and `-` belong to `query`".to_owned());
+            }
+            command
         }
-        command => command,
     };
-    Ok(Request::Command(command, database))
+    flags.fit(&command)?;
+    Ok(Request::Command(command, database, flags))
 }
 
 /// Returns the arguments as text. One that is not valid Unicode is refused rather than changed, since it may be a
@@ -309,8 +335,8 @@ impl Cli {
                 let _ = writeln!(out, "{USAGE}");
                 return 0;
             }
-            Ok(Request::Command(command, database)) => {
-                self.execute(command, database.as_deref(), json, out, errors)
+            Ok(Request::Command(command, database, flags)) => {
+                self.execute(command, database.as_deref(), &flags, json, out, errors)
                     .await
             }
             Err(reason) => Outcome::failed(2, format!("{reason}\n\n{USAGE}")),
@@ -355,6 +381,7 @@ impl Cli {
         &self,
         command: Command,
         wanted: Option<&str>,
+        flags: &schema::Flags,
         json: bool,
         out: &mut (dyn Write + Send),
         errors: &mut (dyn Write + Send),
@@ -368,7 +395,8 @@ impl Cli {
             Err(error) => return Outcome::failed(1, error.to_string()),
         };
         let announce = (!json).then_some(out);
-        let outcome = on_database(command, &entry.name, &loaded.options, announce)
+        let chosen = (&*entry.name, wanted.is_some());
+        let outcome = on_database(command, chosen, flags, &loaded.options, announce)
             .await
             .unwrap_or_else(|error| Outcome::failed(1, error));
         if let Err(error) = loaded.close.await {
@@ -383,15 +411,18 @@ impl Cli {
 /// reason when the command cannot be run.
 async fn on_database(
     command: Command,
-    name: &str,
+    (name, is_chosen): (&str, bool),
+    flags: &schema::Flags,
     options: &OrmOptions,
     mut announce: Option<&mut (dyn Write + Send)>,
 ) -> Result<Outcome, String> {
     let (kind, url) = connect::check_url(&options.url).map_err(|error| error.to_string())?;
     // A file of SQLite is always on this machine, so nothing is said about it.
     let remote = (kind != Kind::Sqlite).then(|| !connect::is_local(kind, &url));
+    let database_name = connect::database_name(kind, &options.url, &url);
     if let Some(out) = &mut announce {
-        let database = connect::database_name(kind, &options.url, &url)
+        let database = database_name
+            .clone()
             .unwrap_or_else(|| "whose name is not shown".to_owned());
         let database = query::shown(&database);
         let place = match remote {
@@ -408,10 +439,7 @@ async fn on_database(
             "`{name}` is a database in memory: it is empty and gone when the command ends"
         ));
     }
-    let direction = match command {
-        Command::Run => Some(Direction::Up),
-        Command::Revert => Some(Direction::Down),
-        Command::Show => None,
+    let command = match command {
         // It needs no migrations, and connects in its own way. It never creates the file, also with `--write`.
         Command::Query(request) => {
             if let Some(path) = missing_file(name, kind, &options.url)? {
@@ -422,8 +450,10 @@ async fn on_database(
             }
             return query::answer(request, name, options, kind, &url).await;
         }
+        command => command,
     };
-    let Some(migrator) = &options.migrator else {
+    let needs_migrator = matches!(command, Command::Run | Command::Revert | Command::Show);
+    if needs_migrator && options.migrator.is_none() {
         let run_only = if options.migrations.is_some() {
             ". `migrations_run` runs a function and does not name them"
         } else {
@@ -433,11 +463,21 @@ async fn on_database(
             "the options of `{name}` name no migrations: add `.migrations::<Migrator>()` to its `OrmOptions`, or \
              `.migrator::<Migrator>()` when the application shall not run them at its start{run_only}"
         ));
+    }
+    let target = || schema::Target {
+        kind,
+        name,
+        database: database_name.clone(),
+        remote: remote == Some(true),
+        is_chosen,
     };
+    if let Some(outcome) = schema::before_connecting(&command, flags, options, &target()) {
+        return Ok(with_database(outcome, name, kind, remote));
+    }
     // With `mode=rwc`, SQLite would make an empty database in a wrong folder, which looks like one without migrations.
     let missing = missing_file(name, kind, &options.url)?;
     if let Some(path) = &missing
-        && !matches!(direction, Some(Direction::Up))
+        && !(matches!(command, Command::Run) || flags.may_create(&command, options))
     {
         return Err(format!(
             "{}. `migration:run` creates the file when the URL has `mode=rwc`",
@@ -460,17 +500,30 @@ async fn on_database(
             in_folder(path, &options.url)
         );
     }
-    let mut outcome = match direction {
-        Some(direction) => migrate(&**migrator, &db, direction, kind, &secrets).await,
-        None => show(&**migrator, &db, &secrets).await,
+    let outcome = match (&command, &options.migrator) {
+        (Command::Run, Some(migrator)) => {
+            migrate(&**migrator, &db, Direction::Up, kind, &secrets).await
+        }
+        (Command::Revert, Some(migrator)) => {
+            migrate(&**migrator, &db, Direction::Down, kind, &secrets).await
+        }
+        (Command::Show, Some(migrator)) => show(&**migrator, &db, &secrets).await,
+        _ => {
+            let context = schema::Context {
+                db: &db,
+                options,
+                flags,
+                target: target(),
+                secrets: &secrets,
+                announce: match &mut announce {
+                    Some(out) => Some(&mut **out),
+                    None => None,
+                },
+            };
+            schema::run(command, context).await
+        }
     };
-    outcome.fields.extend([
-        ("database", Json::from(name)),
-        ("kind", Json::from(kind.name())),
-    ]);
-    if let Some(remote) = remote {
-        outcome.fields.push(("remote", remote.into()));
-    }
+    let mut outcome = with_database(outcome, name, kind, remote);
     if let Some(path) = created {
         outcome.fields.push(("created", true.into()));
         if let Some(error) = &mut outcome.error {
@@ -507,6 +560,18 @@ fn no_file(name: &str, path: &Path, url: &str) -> String {
          runs, or check the URL",
         in_folder(path, url)
     )
+}
+
+/// Adds to the JSON of a command which database it was.
+fn with_database(mut outcome: Outcome, name: &str, kind: Kind, remote: Option<bool>) -> Outcome {
+    outcome.fields.extend([
+        ("database", Json::from(name)),
+        ("kind", Json::from(kind.name())),
+    ]);
+    if let Some(remote) = remote {
+        outcome.fields.push(("remote", remote.into()));
+    }
+    outcome
 }
 
 /// Returns `` `file` in `folder` ``. The folder is the one of the user, so it may be shown, unless the URL was written

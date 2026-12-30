@@ -1,29 +1,67 @@
 //! Runs the `sync` of SeaORM, and sends some of its statements differently: a database refuses two of them, and two
 //! lose a unique key.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, ExecResult, QueryResult, Schema,
-    Statement,
+    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, ExecResult, QueryResult, Statement,
     entity::prelude::async_trait,
     sea_query::{Alias, Index, SelectStatement},
 };
 use sea_schema::sqlx_types::{SqlxError, SqlxRow};
 
-use crate::options::Register;
+use crate::{entities::Entities, options::Register};
 
-/// Creates what the tables of the entities of `register` lack. Fails when the database does.
-pub(crate) async fn run(connection: &DatabaseConnection, register: &Register) -> Result<(), DbErr> {
-    let synchronized = Synchronized::new(connection);
-    let backend = connection.get_database_backend();
-    let builder = || register(Schema::new(backend).builder());
-    builder().sync(&synchronized).await?;
+/// Returns the entities that `register` lists for a database of the kind of `connection`.
+pub(crate) fn entities(connection: &DatabaseConnection, register: &Register) -> Entities {
+    register(Entities::new(connection.get_database_backend()))
+}
+
+/// Creates what the tables of the entities of `register` lack, as at the start of the application, and as
+/// `schema:sync` does. Without `drops_allowed` a statement that drops is an error. Fails with the error of the first
+/// statement that does; those before it stay. Returns also the statements that ran.
+pub(crate) async fn synchronize(
+    connection: &DatabaseConnection,
+    register: &Register,
+    drops_allowed: bool,
+) -> (Vec<String>, Result<(), DbErr>) {
+    let synchronized = Synchronized {
+        drops_allowed,
+        ..Synchronized::new(connection)
+    };
+    let builder = || entities(connection, register).into_builder();
+    let mut result = builder().sync(&synchronized).await;
     // `sync` compares with the tables from before a rename, so it leaves a renamed column without its unique key.
-    if synchronized.renamed.load(Ordering::Relaxed) {
-        builder().sync(&synchronized).await?;
+    if result.is_ok() && synchronized.renamed.load(Ordering::Relaxed) {
+        result = builder().sync(&synchronized).await;
     }
-    Ok(())
+    (synchronized.into_statements(), result)
+}
+
+/// Returns the statements that [`synchronize`] would send now, in order, and changes nothing. After a renamed column,
+/// `synchronize` reads the tables again and may send more. Fails when the database cannot be read.
+#[cfg(feature = "migrations")]
+pub(crate) async fn plan(
+    connection: &DatabaseConnection,
+    register: &Register,
+) -> Result<Vec<String>, DbErr> {
+    let synchronized = Synchronized {
+        is_listing: true,
+        ..Synchronized::new(connection)
+    };
+    entities(connection, register)
+        .into_builder()
+        .sync(&synchronized)
+        .await?;
+    Ok(synchronized.into_statements())
+}
+
+/// Tells whether a statement of [`synchronize`] drops something. A name that holds the word counts too: the safe side.
+pub(crate) fn drops(statement: &str) -> bool {
+    statement.to_ascii_uppercase().contains("DROP ")
 }
 
 /// The connection that `sync` gets: it passes everything on, except the statements of [`recognize`].
@@ -31,6 +69,12 @@ struct Synchronized<'c> {
     connection: &'c DatabaseConnection,
     /// Whether a column was renamed.
     renamed: AtomicBool,
+    /// The statements that ran, or, with `is_listing`, those that would be sent.
+    statements: Mutex<Vec<String>>,
+    /// Whether the statements are only listed and not sent.
+    is_listing: bool,
+    /// Whether a statement that drops may be sent.
+    drops_allowed: bool,
 }
 
 impl<'c> Synchronized<'c> {
@@ -39,15 +83,50 @@ impl<'c> Synchronized<'c> {
         Self {
             connection,
             renamed: AtomicBool::new(false),
+            statements: Mutex::default(),
+            is_listing: false,
+            drops_allowed: true,
         }
     }
 
     /// Executes `sql`, which has no values. Fails when the database does.
     async fn send(&self, sql: String) -> Result<ExecResult, DbErr> {
         let backend = self.connection.get_database_backend();
-        self.connection
-            .execute_raw(Statement::from_string(backend, sql))
-            .await
+        self.emit(Statement::from_string(backend, sql)).await
+    }
+
+    /// Executes a statement of `sync`, or only lists it. Fails when the database does, and for a drop that is not
+    /// allowed, before it is sent.
+    async fn emit(&self, statement: Statement) -> Result<ExecResult, DbErr> {
+        if self.is_listing {
+            self.note(statement.sql);
+            // `sync` wants a result.
+            return self.connection.execute_unprepared("SELECT 1").await;
+        }
+        if !self.drops_allowed && drops(&statement.sql) {
+            return Err(DbErr::Custom(format!(
+                "schema sync: not sent, since it drops and that was not allowed: {}",
+                statement.sql
+            )));
+        }
+        let sql = statement.sql.clone();
+        let result = self.connection.execute_raw(statement).await?;
+        self.note(sql);
+        Ok(result)
+    }
+
+    /// Adds a statement to the list.
+    fn note(&self, sql: String) {
+        self.statements
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sql);
+    }
+
+    /// Returns the list.
+    fn into_statements(self) -> Vec<String> {
+        let statements = self.statements.into_inner();
+        statements.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Adds a column to a table of SQLite without its `UNIQUE`, which SQLite refuses there, and then the unique index
@@ -110,6 +189,16 @@ impl<'c> Synchronized<'c> {
     }
 }
 
+impl Synchronized<'_> {
+    /// Logs that a unique key goes: `sync` sends such a statement only for one that no entity declares. Nothing goes
+    /// when the statements are only listed, or the drop is refused.
+    fn warn_of_drop(&self, name: &str) {
+        if !self.is_listing && self.drops_allowed {
+            tracing::warn!("schema sync: drops the unique key {name}, which no entity declares");
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl ConnectionTrait for Synchronized<'_> {
     /// Returns that of the connection.
@@ -124,19 +213,19 @@ impl ConnectionTrait for Synchronized<'_> {
                 return self.add_unique(add, index, &name).await;
             }
             Change::DropConstraint { table, name } => {
-                warn_of_drop(&name);
+                self.warn_of_drop(&name);
                 return self.drop_constraint(&table, &name, statement.sql).await;
             }
-            Change::DropIndex(name) => warn_of_drop(&name),
+            Change::DropIndex(name) => self.warn_of_drop(&name),
             Change::Rename => self.renamed.store(true, Ordering::Relaxed),
             Change::Other => {}
         }
-        self.connection.execute_raw(statement).await
+        self.emit(statement).await
     }
 
-    /// Passes the text on. Fails when the database does.
+    /// Passes the text on, as [`execute_raw`](Self::execute_raw) does. Fails when the database does.
     async fn execute_unprepared(&self, sql: &str) -> Result<ExecResult, DbErr> {
-        self.connection.execute_unprepared(sql).await
+        self.send(sql.to_owned()).await
     }
 
     /// Passes the statement on. Fails when the database does.
@@ -161,11 +250,6 @@ impl sea_schema::Connection for Synchronized<'_> {
     async fn query_all_raw(&self, sql: String) -> Result<Vec<SqlxRow>, SqlxError> {
         sea_schema::Connection::query_all_raw(self.connection, sql).await
     }
-}
-
-/// Logs that a unique key goes: `sync` sends such a statement only for one that no entity declares.
-fn warn_of_drop(name: &str) {
-    tracing::warn!("schema sync: drops the unique key {name}, which no entity declares");
 }
 
 /// A statement of `sync` that is not passed on as it is, or not only.
@@ -286,6 +370,25 @@ mod tests {
     };
 
     use super::*;
+
+    /// CO32: every statement that drops counts, in any case; a name that only looks like one does too.
+    #[test]
+    fn what_drops() {
+        for statement in [
+            "DROP INDEX \"mine\"",
+            "drop index if exists \"mine\"",
+            "ALTER TABLE \"a\" DROP CONSTRAINT \"b\"",
+            "CREATE TABLE \"a drop b\" ()",
+        ] {
+            assert!(drops(statement), "{statement}");
+        }
+        for statement in [
+            "CREATE TABLE \"drops\" ()",
+            "ALTER TABLE \"a\" RENAME COLUMN \"b\" TO \"c\"",
+        ] {
+            assert!(!drops(statement), "{statement}");
+        }
+    }
 
     /// Returns what reaches a mock of `backend` when `sync` executes `statement`, and the mock answers its queries
     /// with `rows`.

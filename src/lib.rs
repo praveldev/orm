@@ -13,6 +13,7 @@
 //! | `@DeleteDateColumn`, `softDelete`, `restore`, `withDeleted` | [`SoftDelete`] and [`SoftDeleteRepository`] |
 //! | `migrations` with `migrationsRun`, `runMigrations` | `OrmOptions::migrations`, `Database::run_migrations`, cargo feature `migrations` |
 //! | `typeorm migration:run`, `migration:revert` and `migration:show` with a `DataSource` | `cli::Cli` in `examples/orm.rs`, cargo feature `migrations` |
+//! | `typeorm migration:generate`, `schema:log`, `schema:sync` and `schema:drop`; `entities` | the same tool; `OrmOptions::entities` |
 //! | `typeorm query` | `query` of the same tool, for SQLite only so far |
 //! | `synchronize: true` | `OrmOptions::synchronize`, cargo feature `synchronize` |
 //! | `dataSource.query`, `queryRunner.query` | [`Database::query`], `query_one`, `query_tuples`, `query_one_tuple` and `execute`, also on [`Transaction`] |
@@ -138,6 +139,10 @@ pub mod cli;
 mod compile_errors;
 mod connect;
 mod database;
+#[cfg(feature = "migrations")]
+mod diff;
+#[cfg(any(feature = "migrations", feature = "synchronize"))]
+mod entities;
 mod error;
 mod filter;
 mod find_options;
@@ -149,7 +154,7 @@ mod options;
 mod repository;
 mod soft_delete;
 mod sql;
-#[cfg(feature = "synchronize")]
+#[cfg(any(feature = "migrations", feature = "synchronize"))]
 mod synchronize;
 mod target;
 mod transaction;
@@ -188,6 +193,8 @@ pub mod prelude {
 
 pub use aggregate::Summable;
 pub use database::Database;
+#[cfg(any(feature = "migrations", feature = "synchronize"))]
+pub use entities::Entities;
 pub use error::OrmError;
 pub use filter::OrmExceptionFilter;
 pub use find_options::FindOptions;

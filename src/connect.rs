@@ -9,7 +9,7 @@ use percent_encoding::percent_decode_str;
 use sea_orm::{ConnectOptions, DatabaseConnection, DbErr, RuntimeErr};
 use url::Url;
 
-#[cfg(all(feature = "migrations", any(feature = "postgres", feature = "mysql")))]
+#[cfg(feature = "migrations")]
 use sea_orm::DatabaseConnectionType;
 
 use crate::{OrmError, OrmOptions, options::DEFAULT_MAX_CONNECTIONS};
@@ -137,7 +137,12 @@ fn sqlite_file(text: &str) -> String {
 /// URI, which has an authority, parameters and `%..` of its own.
 #[cfg(feature = "migrations")]
 fn sqlite_name_on_disk(text: &str) -> String {
-    let file = sqlite_file(text);
+    on_disk(sqlite_file(text))
+}
+
+/// Returns the file that SQLite opens for a name that a driver has: a `file:` URI is read as one.
+#[cfg(feature = "migrations")]
+fn on_disk(file: String) -> String {
     let file = match file.strip_prefix("file:") {
         Some(uri) => {
             let path = match uri.strip_prefix("//") {
@@ -263,6 +268,81 @@ pub(crate) fn is_local(kind: Kind, url: &Url) -> bool {
                 .parse::<IpAddr>()
                 .is_ok_and(|address| address.is_loopback())
     })
+}
+
+/// Tells whether the connection is to the database that the URL `text` names, `database` being that name. The driver
+/// may have been told otherwise with `map_sqlx_*_opts`, so what it opened is compared: for SQLite the whole path of the
+/// file, for PostgreSQL the socket, host, address, port and name of the database, which with `local` must also be on
+/// this machine. `false` for MySQL and when that cannot be told.
+#[cfg(feature = "migrations")]
+pub(crate) fn is_opened_as_named(
+    connection: &DatabaseConnection,
+    text: &str,
+    database: &str,
+    local: bool,
+) -> bool {
+    match &connection.inner {
+        #[cfg(feature = "sqlite")]
+        DatabaseConnectionType::SqlxSqlitePoolConnection(_) => {
+            // A file of SQLite has no name apart from its path.
+            let _ = (database, local);
+            let pool = connection.get_sqlite_connection_pool();
+            let options = pool.connect_options();
+            let opened = on_disk(options.get_filename().to_string_lossy().into_owned());
+            let whole = |path: PathBuf| std::fs::canonicalize(path).ok();
+            let opened = whole(PathBuf::from(opened));
+            opened.is_some() && opened == whole(sqlite_path(text))
+        }
+        #[cfg(feature = "postgres")]
+        DatabaseConnectionType::SqlxPostgresPoolConnection(_) => {
+            let options = connection.get_postgres_connection_pool().connect_options();
+            <sqlx::postgres::PgConnectOptions as std::str::FromStr>::from_str(text)
+                .is_ok_and(|named| is_same_server(&options, &named, database, local))
+        }
+        _ => false,
+    }
+}
+
+/// Tells whether the driver with the options `opened` reaches the server and database of `named`, and, with `local`,
+/// one on this machine.
+#[cfg(all(feature = "migrations", feature = "postgres"))]
+fn is_same_server(
+    opened: &sqlx::postgres::PgConnectOptions,
+    named: &sqlx::postgres::PgConnectOptions,
+    database: &str,
+    local: bool,
+) -> bool {
+    let address = address_of(opened);
+    let is_socket = opened.get_socket().is_some() || opened.get_host().starts_with('/');
+    let is_local = is_socket || {
+        // sqlx connects to the address when there is one, whatever the host is.
+        let host = address.as_deref().unwrap_or(opened.get_host());
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        host.eq_ignore_ascii_case("localhost")
+            || host.parse::<IpAddr>().is_ok_and(|host| host.is_loopback())
+    };
+    opened.get_database() == Some(database)
+        && opened.get_socket() == named.get_socket()
+        && opened.get_host() == named.get_host()
+        && opened.get_port() == named.get_port()
+        && address == address_of(named)
+        && (is_local || !local)
+}
+
+/// Returns the `hostaddr` of the options, which has no getter.
+#[cfg(all(feature = "migrations", feature = "postgres"))]
+fn address_of(options: &sqlx::postgres::PgConnectOptions) -> Option<String> {
+    use sqlx::ConnectOptions as _;
+
+    // With a host and a user that make a URL whatever they were: sqlx panics on one that it cannot write.
+    let url = options
+        .clone()
+        .host("localhost")
+        .username("user")
+        .to_url_lossy();
+    url.query_pairs()
+        .find(|(key, _)| key == "hostaddr")
+        .map(|(_, value)| value.into_owned())
 }
 
 /// Returns the values of the parameters of a URL that have one of the names.
@@ -593,6 +673,33 @@ pub(crate) async fn connect(
 
 #[cfg(test)]
 mod tests {
+    /// A driver that was told another server, address, port or database is not the one of the URL.
+    #[cfg(all(feature = "migrations", feature = "postgres"))]
+    #[test]
+    fn a_driver_that_was_told_otherwise() {
+        use sqlx::postgres::PgConnectOptions;
+
+        use super::is_same_server;
+
+        let url = "postgres://someone:secret@localhost:5432/shop";
+        let named: PgConnectOptions = url.parse().unwrap();
+        assert!(is_same_server(&named, &named, "shop", true));
+        let live = std::net::IpAddr::from([10, 0, 0, 7]);
+        for opened in [
+            named.clone().host("db.example.com"),
+            named.clone().hostaddr(live),
+            named.clone().port(6000),
+            named.clone().database("other"),
+            named.clone().socket("/var/run/postgresql"),
+        ] {
+            assert!(!is_same_server(&opened, &named, "shop", true), "{opened:?}");
+        }
+        // What the URL itself says is compared too, and must be on this machine for `local`.
+        let away: PgConnectOptions = format!("{url}?hostaddr=10.0.0.7").parse().unwrap();
+        assert!(!is_same_server(&away, &away, "shop", true));
+        assert!(is_same_server(&away, &away, "shop", false));
+    }
+
     use super::*;
 
     /// Returns whether the ping of every acquire is on, and the idle threshold, as one attempt would use them.

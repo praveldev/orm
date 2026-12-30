@@ -6,14 +6,41 @@ use std::{collections::HashSet, marker::PhantomData, sync::Arc};
 
 use pravel::{BoxFuture, Result};
 use sea_orm::{
-    ConnectionTrait as _, DatabaseConnection, DatabaseExecutor, DatabaseTransaction, DbBackend,
+    ConnectionTrait as _, DatabaseConnection, DatabaseExecutor, DatabaseTransaction,
     IsolationLevel, TransactionTrait,
 };
+
+pub use sea_orm::DbBackend;
 
 pub use sea_orm_migration::{self, prelude::*, schema::*};
 
 /// The key of the lock under which one node migrates: `pravel` in ASCII.
 const MIGRATION_LOCK: i64 = 0x7072_6176_656c;
+
+/// Runs statements that were written for one kind of database, in order. `pravel migration:generate` writes it, as
+/// `queryRunner.query` in a generated migration of TypeORM. Fails before the first one when the migration runs on
+/// another kind, and with the error of the first that fails.
+pub async fn run_sql(
+    manager: &SchemaManager<'_>,
+    database: DbBackend,
+    statements: &[&str],
+) -> std::result::Result<(), DbErr> {
+    let backend = manager.get_database_backend();
+    if backend != database {
+        return Err(DbErr::Custom(format!(
+            "this migration was written for {} and the database is {}: write it again for this kind",
+            database.as_str(),
+            backend.as_str()
+        )));
+    }
+    for statement in statements {
+        manager
+            .get_connection()
+            .execute_unprepared(statement)
+            .await?;
+    }
+    Ok(())
+}
 
 /// Which way to migrate.
 #[derive(Clone, Copy)]
@@ -130,6 +157,9 @@ pub(crate) trait AnyMigrator: Send + Sync {
         db: &'a DatabaseConnection,
         direction: Direction,
     ) -> BoxFuture<'a, Result<Report, DbErr>>;
+
+    /// Returns the name of the table that records the migrations.
+    fn table(&self) -> String;
 }
 
 /// The `Migrator` `M`, of which no value is ever made.
@@ -153,6 +183,11 @@ impl<M: MigratorTrait + 'static> AnyMigrator for Named<M> {
         direction: Direction,
     ) -> BoxFuture<'a, Result<Report, DbErr>> {
         Box::pin(report::<M>(db, direction))
+    }
+
+    /// Returns the name that `M` gives its table.
+    fn table(&self) -> String {
+        M::migration_table_name().to_string()
     }
 }
 

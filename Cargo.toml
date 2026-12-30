@@ -92,6 +92,9 @@ migrations = [
     "with-uuid",
     "with-json",
     "with-rust_decimal",
+    # To compare the entities with the tables; `sea-orm-migration` compiles both already.
+    "sea-orm/schema-sync",
+    "dep:sea-schema",
 ]
 # Tables from the entities, for development and tests. It turns on a part of SeaORM that may change between its minor
 # versions.

@@ -54,3 +54,53 @@ note: required by a bound in `Repository::<Target, O, C, S>::insert`
    |     pub async fn insert(&self, row: impl IntoActiveModel<E::ActiveModel>) -> Result<E::Model>
    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repository::<Target, O, C, S>::insert`
    = note: this error originates in the derive macro `sea_orm::DeriveEntityModel` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Dto: IntoActiveModel<ActiveModel>` is not satisfied
+  --> tests/ui/en_x24_wrong_repository.rs:21:13
+   |
+21 |     let _ = users.insert(Dto).await;
+   |             ^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `IntoActiveModel<ActiveModel>` is not implemented for `Dto`
+  --> tests/ui/en_x24_wrong_repository.rs:9:1
+   |
+ 9 | struct Dto;
+   | ^^^^^^^^^^
+help: the trait `IntoActiveModel<ActiveModel>` is implemented for `user::Model`
+  --> tests/ui/en_x24_wrong_repository.rs:12:1
+   |
+12 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^
+note: required by a bound in `Repository::<Target, O, C, S>::insert`
+  --> $WORKSPACE/src/repository.rs
+   |
+   | impl<Target, E, O, C, S> Repository<Target, O, C, S>
+...
+   |     pub async fn insert(&self, row: impl IntoActiveModel<E::ActiveModel>) -> Result<E::Model>
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repository::<Target, O, C, S>::insert`
+   = note: this error originates in the derive macro `sea_orm::DeriveEntityModel` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Dto: IntoActiveModel<ActiveModel>` is not satisfied
+  --> tests/ui/en_x24_wrong_repository.rs:21:31
+   |
+21 |     let _ = users.insert(Dto).await;
+   |                               ^^^^^ unsatisfied trait bound
+   |
+help: the trait `IntoActiveModel<ActiveModel>` is not implemented for `Dto`
+  --> tests/ui/en_x24_wrong_repository.rs:9:1
+   |
+ 9 | struct Dto;
+   | ^^^^^^^^^^
+help: the trait `IntoActiveModel<ActiveModel>` is implemented for `user::Model`
+  --> tests/ui/en_x24_wrong_repository.rs:12:1
+   |
+12 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^
+note: required by a bound in `Repository::<Target, O, C, S>::insert`
+  --> $WORKSPACE/src/repository.rs
+   |
+   | impl<Target, E, O, C, S> Repository<Target, O, C, S>
+...
+   |     pub async fn insert(&self, row: impl IntoActiveModel<E::ActiveModel>) -> Result<E::Model>
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Repository::<Target, O, C, S>::insert`
+   = note: this error originates in the derive macro `sea_orm::DeriveEntityModel` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1100,7 +1100,7 @@ cargo run --example orm -- migration:run      # runs those that have not
 cargo run --example orm -- migration:revert   # takes back the last one
 ```
 
-`pravel migration:run` and the others follow with a release of the pravel CLI.
+With the next release of the pravel CLI, `pravel migration:run`, `migration:revert`, `migration:show`, `pravel schema:*` and `pravel query` run these for you, `pravel migration:create <name>` writes an empty migration, and `pravel migration:generate <name>` writes one from the entities.
 
 - **Name the migrations in the options.** `.migrations::<Migrator>()` also runs them at the start of the application; `.migrator::<Migrator>()` only names them, for this tool. The last of the two calls names them.
 - **Only the options are created**, with the modules in their `Imports`. No controller or port starts, and neither the migrations nor `synchronize` of the chosen database run by themselves. An `OrmModule` among the `Imports` connects and runs what its own options run.
@@ -1192,6 +1192,46 @@ async fn main() -> pravel::Result<()> {
 - On SQLite it adds no foreign key to a table that exists.
 - Two new tables that [refer to each other](#two-tables-that-refer-to-each-other) are created on SQLite only: on PostgreSQL and MySQL the start fails.
 - Nodes that start together are not kept apart.
+
+### Comparing the entities with the tables
+
+**Not in 0.1.0:** these come with the next release, with the feature `migrations` and the tool of [Migration commands](#migration-commands). List the entities of a database in its options; nothing changes at the start:
+
+```rust,ignore
+OrmOptions::new(url)
+    .migrator::<Migrator>()
+    .entities(|list| list.register(User).register(Order))
+```
+
+The list of `.synchronize(..)` is the same list; the last of the two calls names it.
+
+```bash
+cargo run --example orm -- schema:log                        # what the two below would do; changes nothing
+cargo run --example orm -- migration:generate                # the statements of a migration, and those that undo them
+cargo run --example orm -- migration:generate --check        # exit code 1 when the tables do not fit the entities
+cargo run --example orm -- schema:sync                       # creates what the tables lack, as synchronize does
+cargo run --example orm -- schema:drop                       # lists the tables, drops nothing
+cargo run --example orm -- schema:drop --confirm app.db      # deletes every table
+```
+
+**These four commands are for SQLite and PostgreSQL only so far**; on MySQL they stop before connecting. **Ask the owner of the data before `schema:sync`, `schema:drop`, and before any of the four on a database that is not known to be for development.**
+
+**`migration:generate` writes additions only:** new tables and enum types, new columns that are optional or have a `default_value`, columns renamed with `renamed_from`, indexes, unique keys and foreign keys. It never drops or alters. What differs otherwise is printed as `-- left out: table.column: why` and is yours to write: another type or `NOT NULL`, a required column without a default, a column, index or key that the entity does not declare, a foreign key on a SQLite table that exists, to a table that is not there and not listed or whose name another key of the table has, one whose `ON DELETE` or `ON UPDATE` differs, a new unique column with a default (every row would get it), and on SQLite a new column whose default is not a constant. The statements that undo are printed as comments: **they delete the data of what they drop.** A table without a listed entity is only named. It needs a database that has run every migration. The statements are for the kind of database that they were made from; in a migration, `migrations::run_sql(manager, DbBackend::Sqlite, &[..])` runs them and fails on another kind.
+
+- **What is not compared:** defaults, checks, comments, views and the length of a type that names none. A foreign key that names no column, as `REFERENCES users` in SQLite, is reported as different. On PostgreSQL, an index that is no constraint, unique or not, is not named when no entity declares it, an enum column of the entity over a text column is not a difference, and only the schema of the connection is read.
+- **With `synchronize` on,** the application has usually changed its tables before you look: compare with a database that only migrations have made.
+
+**`schema:sync`** prints its statements, then sends them. It has no transaction: after an error it says what ran. A new unique key over rows that are there fails when they hold duplicates. What the entities need and SeaORM does not send is printed with `migration:generate` as the way to write it, and `done` is `false` (`not_done` in the JSON). It is `false` too while a table, a column, a key or an index is missing that no statement here can add; `left_out` names it. After a renamed column it reads the tables again and may send more than it said first, which it then prints too. It does not add what SeaORM cannot, and lists that afterwards. It refuses, and changes nothing:
+
+| When | Add |
+|---|---|
+| the options name migrations, or the database has a table of them | `--beside-migrations`, or better write a migration |
+| a statement drops a unique key that no entity declares, also one made by hand | `--allow-drops` |
+| the database is on another machine | `--confirm <database>` |
+
+**`schema:drop`** deletes every table of the database, and on PostgreSQL all types of the schema that belong to no extension, with what depends on them. It runs **only for a database on this machine**: a SQLite file, `localhost`, `127.0.0.0/8`, `::1` or a socket; no option lifts that. It needs `--confirm <name>`, for a SQLite file its file name, and never asks. **`localhost` can be a tunnel to another server:** the name that you type is the last check. Views of SQLite stay. On PostgreSQL `CASCADE` also drops what uses the tables and types in other schemas, and an error takes the whole drop back; on SQLite an error in the middle leaves the tables that are not dropped yet. Both `sync` and `drop` stop when `map_sqlx_*_opts` makes the driver open something else than the URL names.
+
+With `--json`: `generate` gives `up`, `down`, `left_out` and `notes`; `log` `up`, `left_out`, `sync` (`sql`, `drops`) and `notes`; `sync` `statements` (`sql`, `drops`), `done`, `left_out` and, when it refused, `refused` (the text); `drop` `tables` and `dropped`; all with `database` and `kind`. A failure has only `error`.
 
 ## Options
 
