@@ -8,6 +8,9 @@
 //! | `dataSource.transaction(..)`, `QueryRunner` | [`Database::transaction`], [`Database::begin`] and [`Transaction`] |
 //! | `find({ where, order, skip, take })`, `findAndCount` | [`Repository::find_with`] and [`Repository::find_and_count`] with [`FindOptions`] |
 //! | `manager.getRepository(User)` | [`Transaction::repository`] |
+//! | `@DeleteDateColumn`, `softDelete`, `restore`, `withDeleted` | [`SoftDelete`] and [`SoftDeleteRepository`] |
+//! | `migrations` with `migrationsRun`, `runMigrations` | `OrmOptions::migrations`, `Database::run_migrations`, cargo feature `migrations` |
+//! | `synchronize: true` | `OrmOptions::synchronize`, cargo feature `synchronize` |
 //! | `dataSource.query`, `queryRunner.query` | [`Database::query`], `query_one`, `query_tuples`, `query_one_tuple` and `execute`, also on [`Transaction`] |
 //! | a filter for `QueryFailedError` | [`OrmExceptionFilter`] |
 //!
@@ -20,8 +23,10 @@
 //! SeaORM: `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal` and `with-bigdecimal`; `mock`
 //! brings `MockDatabase` for tests. None is on by default. A column type implements serde only with `with-json` too.
 //!
-//! Nothing here changes the tables: there is no `synchronize`. Run migrations from the deployment, or with
-//! [`OrmOptions::migrations_run`].
+//! Nothing changes the tables unless the options ask for it. Write migrations in Rust with the cargo feature
+//! `migrations` and the module `migrations`, or run any other tool with [`OrmOptions::migrations_run`]. For
+//! development and tests, the cargo feature `synchronize` creates what the tables of the entities lack. Both features
+//! are off by default.
 //!
 //! # Example
 //!
@@ -110,7 +115,7 @@
 //! #[module(imports = [UsersModule], providers = [{ provide: APP_FILTER, use_class: OrmExceptionFilter }])]
 //! pub struct AppModule;
 //!
-//! # #[tokio::main]
+//! # #[pravel::main]
 //! # async fn main() -> Result<()> {
 //! let app = Factory::create_application_context::<UsersModule>().await?;
 //! let users = app.get::<UsersService>();
@@ -129,9 +134,13 @@ mod database;
 mod error;
 mod filter;
 mod find_options;
+/// Migrations written in Rust (cargo feature `migrations`).
+#[cfg(feature = "migrations")]
+pub mod migrations;
 mod module;
 mod options;
 mod repository;
+mod soft_delete;
 mod sql;
 mod transaction;
 mod write;
@@ -175,6 +184,7 @@ pub use module::OrmModule;
 pub use options::OrmOptions;
 pub use repository::{LockMode, Repository};
 pub use sea_orm;
+pub use soft_delete::{AllRows, LiveRows, RowScope, SoftDelete, SoftDeleteRepository};
 pub use sqlx;
 pub use transaction::Transaction;
 

@@ -271,7 +271,9 @@ impl Folder {
 
     /// Returns the URL of a database file in the folder, created when it is not there.
     pub fn url(&self, file: &str) -> String {
-        format!("sqlite://{}?mode=rwc", self.0.join(file).display())
+        // A URL has `/` on Windows too.
+        let path = self.0.join(file).to_str().unwrap().replace('\\', "/");
+        format!("sqlite://{path}?mode=rwc")
     }
 }
 

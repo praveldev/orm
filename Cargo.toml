@@ -56,9 +56,14 @@ workspace = true
 
 # No database is on by default: choose them in the application, `pravel add pravel-orm -F postgres,tls`.
 [features]
-postgres = ["sea-orm/sqlx-postgres", "sqlx/postgres"]
-mysql = ["sea-orm/sqlx-mysql", "sqlx/mysql"]
-sqlite = ["sea-orm/sqlx-sqlite", "sea-orm/sqlite-use-returning-for-3_35", "sqlx/sqlite"]
+postgres = ["sea-orm/sqlx-postgres", "sqlx/postgres", "sea-orm-migration?/sqlx-postgres"]
+mysql = ["sea-orm/sqlx-mysql", "sqlx/mysql", "sea-orm-migration?/sqlx-mysql"]
+sqlite = [
+    "sea-orm/sqlx-sqlite",
+    "sea-orm/sqlite-use-returning-for-3_35",
+    "sqlx/sqlite",
+    "sea-orm-migration?/sqlx-sqlite",
+]
 # TLS with `ring` and the certificates of the system, as `pravel-terminus` does.
 tls = ["sqlx/tls-rustls-ring-native-roots"]
 # Types of columns.
@@ -70,10 +75,25 @@ with-rust_decimal = ["sea-orm/with-rust_decimal"]
 with-bigdecimal = ["sea-orm/with-bigdecimal"]
 # `MockDatabase`, for tests.
 mock = ["sea-orm/mock"]
+# Migrations written in Rust. `sea-orm-migration` turns on the default features of SeaORM, so its column types are on
+# here too: an array parameter of one of them is checked only when this crate knows that it is there.
+migrations = [
+    "dep:sea-orm-migration",
+    "with-chrono",
+    "with-time",
+    "with-uuid",
+    "with-json",
+    "with-rust_decimal",
+]
+# Tables from the entities, for development and tests. It turns on a part of SeaORM that may change between its minor
+# versions.
+synchronize = ["sea-orm/schema-sync"]
 
 [dependencies]
 pravel.workspace = true
 sea-orm.workspace = true
+# Without its command line.
+sea-orm-migration = { version = "2.0.4", default-features = false, optional = true }
 sqlx.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tracing.workspace = true
@@ -84,15 +104,13 @@ url = "2"
 
 [dev-dependencies]
 # The tests run on SQLite in memory, also under `cargo test --workspace`.
-pravel-orm = { workspace = true, features = ["sqlite"] }
+pravel-orm = { workspace = true, features = ["sqlite", "migrations", "synchronize"] }
 pravel = { workspace = true, features = ["microservices"] }
 pravel-testing = { workspace = true, features = ["microservices"] }
 # For the health check with `Database::ping`.
 pravel-terminus.workspace = true
 # `MockDatabase` for the tests.
 sea-orm = { workspace = true, features = ["mock"] }
-# The migrations of SeaORM, as an application gives them to `migrations_run`. Without its command line.
-sea-orm-migration = { version = "2.0.4", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }

@@ -10,7 +10,10 @@ use sea_orm::{
     sea_query::{IntoCondition, LockType},
 };
 
-use crate::{Database, FindOptions, Transaction, sql::Checked};
+use crate::{AllRows, Database, FindOptions, RowScope, Transaction, sql::Checked};
+
+/// Names the types that a repository only knows about, without owning a value of them.
+type Marker<E, O, S> = PhantomData<fn() -> (E, O, S)>;
 
 /// How a row is locked until the end of the transaction (`lock: { mode }`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,12 +41,15 @@ fn no_row<E: EntityTrait>() -> DbErr {
 /// in a row, fails with `DbErr::TryIntoErr` and does not send the statement. A lookup of such a key is this error and
 /// not `None`, as in plain SQL. SeaORM panics on such a value instead, so this does not cover the queries you run on
 /// [`Repository::connection`].
-pub struct Repository<E, O, C = DatabaseConnection> {
+///
+/// `S` says which rows the reads see: all of them, unless it is a
+/// [`SoftDeleteRepository`](crate::SoftDeleteRepository).
+pub struct Repository<E, O, C = DatabaseConnection, S = AllRows> {
     connection: C,
-    marker: PhantomData<fn() -> (E, O)>,
+    marker: Marker<E, O, S>,
 }
 
-impl<E, O, C> Repository<E, O, C> {
+impl<E, O, C, S> Repository<E, O, C, S> {
     /// Creates a repository that sends its queries to `connection`.
     pub(crate) fn new(connection: C) -> Self {
         Self {
@@ -53,30 +59,41 @@ impl<E, O, C> Repository<E, O, C> {
     }
 }
 
-impl<E: EntityTrait, O: 'static> Injectable for Repository<E, O> {
+impl<E, O, S> Injectable for Repository<E, O, DatabaseConnection, S>
+where
+    E: EntityTrait,
+    O: 'static,
+    S: RowScope<E>,
+{
     type Dependencies = (Arc<Database<O>>,);
 
     /// Takes the connection of the database. Never fails.
     async fn inject((database,): Self::Dependencies) -> Result<Self> {
-        Ok(database.repository())
+        Ok(Repository::new(database.connection().clone()))
     }
 }
 
-impl<E: EntityTrait, O: 'static> Repository<E, O> {
+impl<E, O, S> Repository<E, O, DatabaseConnection, S>
+where
+    E: EntityTrait,
+    O: 'static,
+    S: RowScope<E>,
+{
     /// Returns this repository inside `tx` (`manager.withRepository`). Its queries run in the transaction.
     pub fn with_transaction<'t>(
         &self,
         tx: &'t Transaction<O>,
-    ) -> Repository<E, O, DatabaseExecutor<'t>> {
+    ) -> Repository<E, O, DatabaseExecutor<'t>, S> {
         Repository::new(DatabaseExecutor::Transaction(tx.connection()))
     }
 }
 
-impl<E, O, C> Repository<E, O, C>
+impl<E, O, C, S> Repository<E, O, C, S>
 where
     E: EntityTrait,
     O: 'static,
     C: ConnectionTrait,
+    S: RowScope<E>,
 {
     /// Returns where the queries go, for those of SeaORM: `User::find().order_by_asc(..).all(users.connection())`.
     ///
@@ -92,17 +109,23 @@ where
 
     /// Returns every row (`find()`). Fails when the database does, as all methods here.
     pub async fn find(&self) -> Result<Vec<E::Model>> {
-        Ok(E::find().all(&self.checked()).await?)
+        Ok(S::scope(E::find()).all(&self.checked()).await?)
     }
 
     /// Returns the rows that match (`findBy`).
     pub async fn find_by(&self, filter: impl IntoCondition) -> Result<Vec<E::Model>> {
-        Ok(E::find().filter(filter).all(&self.checked()).await?)
+        Ok(S::scope(E::find())
+            .filter(filter)
+            .all(&self.checked())
+            .await?)
     }
 
     /// Returns one row that matches, or `None` (`findOneBy`).
     pub async fn find_one_by(&self, filter: impl IntoCondition) -> Result<Option<E::Model>> {
-        Ok(E::find().filter(filter).one(&self.checked()).await?)
+        Ok(S::scope(E::find())
+            .filter(filter)
+            .one(&self.checked())
+            .await?)
     }
 
     /// Returns the row with this primary key, or `None` (`findOneBy({ id })`).
@@ -110,7 +133,7 @@ where
         &self,
         id: impl Into<<E::PrimaryKey as PrimaryKeyTrait>::ValueType>,
     ) -> Result<Option<E::Model>> {
-        Ok(E::find_by_id(id).one(&self.checked()).await?)
+        Ok(S::scope(E::find_by_id(id)).one(&self.checked()).await?)
     }
 
     /// Counts the rows (`count`).
@@ -118,7 +141,7 @@ where
     where
         E::Model: Sync,
     {
-        Ok(E::find().count(&self.checked()).await?)
+        Ok(S::scope(E::find()).count(&self.checked()).await?)
     }
 
     /// Counts the rows that match (`countBy`).
@@ -126,17 +149,20 @@ where
     where
         E::Model: Sync,
     {
-        Ok(E::find().filter(filter).count(&self.checked()).await?)
+        Ok(S::scope(E::find())
+            .filter(filter)
+            .count(&self.checked())
+            .await?)
     }
 
     /// Returns the rows that `options` describe (`find({ where, order, skip, take })`).
     pub async fn find_with(&self, options: FindOptions<E>) -> Result<Vec<E::Model>> {
-        Ok(options.into_select().all(&self.checked()).await?)
+        Ok(S::scope(options.into_select()).all(&self.checked()).await?)
     }
 
     /// Returns the first row that `options` describe, or `None` (`findOne({ where, order })`). `take` has no effect.
     pub async fn find_one_with(&self, options: FindOptions<E>) -> Result<Option<E::Model>> {
-        Ok(options.into_select().one(&self.checked()).await?)
+        Ok(S::scope(options.into_select()).one(&self.checked()).await?)
     }
 
     /// Returns the rows that `options` describe, and how many match without `skip` and `take` (`findAndCount`). These
@@ -146,7 +172,7 @@ where
     where
         E::Model: Sync,
     {
-        let matching = options.matching();
+        let matching = S::scope(options.matching());
         let rows = self.find_with(options).await?;
         let count = matching.count(&self.checked()).await?;
         Ok((rows, count))
@@ -156,7 +182,7 @@ where
     /// `#[sea_orm(entity = "Entity")]`; a field that is no column of the entity does not compile. Fails when a column
     /// does not fit its field.
     pub async fn find_as<T: PartialModelTrait>(&self, options: FindOptions<E>) -> Result<Vec<T>> {
-        let select = options.into_select().into_partial_model::<T>();
+        let select = S::scope(options.into_select()).into_partial_model::<T>();
         Ok(select.all(&self.checked()).await?)
     }
 
@@ -165,7 +191,7 @@ where
         &self,
         options: FindOptions<E>,
     ) -> Result<Option<T>> {
-        let select = options.into_select().into_partial_model::<T>();
+        let select = S::scope(options.into_select()).into_partial_model::<T>();
         Ok(select.one(&self.checked()).await?)
     }
 
@@ -188,7 +214,10 @@ where
 
     /// Says whether a row matches (`existsBy`). Reads no row.
     pub async fn exists_by(&self, filter: impl IntoCondition) -> Result<bool> {
-        Ok(E::find().filter(filter).exists(&self.checked()).await?)
+        Ok(S::scope(E::find())
+            .filter(filter)
+            .exists(&self.checked())
+            .await?)
     }
 
     /// Inserts a row and returns it with what the database filled in (`insert`, and `save` of a new row). Takes a
@@ -248,7 +277,12 @@ where
     }
 }
 
-impl<E: EntityTrait, O: 'static> Repository<E, O, DatabaseExecutor<'_>> {
+impl<E, O, S> Repository<E, O, DatabaseExecutor<'_>, S>
+where
+    E: EntityTrait,
+    O: 'static,
+    S: RowScope<E>,
+{
     /// Returns one row that matches and locks it until the transaction ends, or `None`
     /// (`findOne({ where, lock: { mode } })`). Waits while another transaction holds the lock. It exists only on a
     /// repository inside a transaction, because a lock outside of one ends with the statement.
@@ -263,7 +297,7 @@ impl<E: EntityTrait, O: 'static> Repository<E, O, DatabaseExecutor<'_>> {
             LockMode::PessimisticRead => LockType::Share,
             LockMode::PessimisticWrite => LockType::Update,
         };
-        let select = E::find().filter(filter).lock(lock);
+        let select = S::scope(E::find()).filter(filter).lock(lock);
         Ok(select.one(&self.checked()).await?)
     }
 }

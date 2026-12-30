@@ -3,6 +3,8 @@
 use std::{fmt, future::Future, sync::Arc, time::Duration};
 
 use pravel::{BoxFuture, Result};
+#[cfg(feature = "synchronize")]
+use sea_orm::SchemaBuilder;
 use sea_orm::{ConnectOptions, DatabaseConnection};
 
 use crate::connect::kind_of;
@@ -26,6 +28,10 @@ pub(crate) type Configure = Arc<dyn Fn(&mut ConnectOptions) + Send + Sync>;
 pub(crate) type Migrations =
     Arc<dyn Fn(DatabaseConnection) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
+/// The entities of `synchronize`.
+#[cfg(feature = "synchronize")]
+pub(crate) type Register = Arc<dyn Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync>;
+
 /// How to connect to one database (the options of `TypeOrmModule.forRoot`). `Debug` writes the kind of database and
 /// the limits, never the URL.
 #[derive(Clone)]
@@ -39,6 +45,8 @@ pub struct OrmOptions {
     pub(crate) logging: bool,
     pub(crate) configure: Option<Configure>,
     pub(crate) migrations: Option<Migrations>,
+    #[cfg(feature = "synchronize")]
+    pub(crate) synchronize: Option<Register>,
 }
 
 impl OrmOptions {
@@ -54,6 +62,8 @@ impl OrmOptions {
             logging: false,
             configure: None,
             migrations: None,
+            #[cfg(feature = "synchronize")]
+            synchronize: None,
         }
     }
 
@@ -108,10 +118,12 @@ impl OrmOptions {
     }
 
     /// Runs migrations at the start, after connecting and before anything else can use the database
-    /// (`migrationsRun`). Without this call, nothing changes the tables. An error stops the start.
+    /// (`migrationsRun`). Without this call, `migrations` or `synchronize`, nothing changes the tables. An error stops
+    /// the start.
     ///
     /// It runs once, and is not repeated after an error. Nodes that start together all run it: `sqlx::migrate!` takes
-    /// a lock, `sea-orm-migration` does not, so give it a lock of your own or run it from the deployment.
+    /// a lock. For migrations of `sea-orm-migration`, use `migrations::<Migrator>()` of the cargo feature
+    /// `migrations`, which takes one on PostgreSQL.
     pub fn migrations_run<F, Fut>(mut self, run: F) -> Self
     where
         F: Fn(DatabaseConnection) -> Fut + Send + Sync + 'static,
@@ -120,19 +132,58 @@ impl OrmOptions {
         self.migrations = Some(Arc::new(move |connection| Box::pin(run(connection))));
         self
     }
+
+    /// Runs the migrations of `M` that this database has not had yet, at the start, after connecting and before
+    /// anything else can use it (`migrations` with `migrationsRun: true`). An error stops the start. It takes the place
+    /// of [`migrations_run`](Self::migrations_run): the last call of the two wins.
+    ///
+    /// **Several nodes that start together.** On PostgreSQL the first one migrates and the others wait for it. On MySQL
+    /// nothing keeps them apart: call [`Database::run_migrations`](crate::Database::run_migrations) from the
+    /// deployment, before the nodes start.
+    ///
+    /// On PostgreSQL all of it is one transaction. A statement that cannot run in one, such as
+    /// `CREATE INDEX CONCURRENTLY`, needs `migrations_run(|db| async move { Ok(Migrator::up(&db, None).await?) })`,
+    /// which waits for nobody.
+    #[cfg(feature = "migrations")]
+    pub fn migrations<M: crate::migrations::MigratorTrait + 'static>(self) -> Self {
+        use crate::migrations::{Direction, migrate};
+        self.migrations_run(|db| async move { migrate::<M>(&db, Direction::Up).await })
+    }
+
+    /// Creates what the tables of the listed entities lack at the start: tables, columns, unique keys, indexes and
+    /// foreign keys (`synchronize`). **For development and tests only.** It runs after
+    /// [`migrations_run`](Self::migrations_run), and an error stops the start.
+    ///
+    /// It never drops or changes a table or a column; a column of another type is a warning in the log. It does drop
+    /// a unique key that the entity does not have any more. On SQLite it adds no foreign key to a table that exists.
+    /// Nodes that start together are not kept apart.
+    ///
+    /// List every entity that a listed one refers to:
+    /// `.synchronize(|schema| schema.register(User).register(Order))`.
+    #[cfg(feature = "synchronize")]
+    pub fn synchronize(
+        mut self,
+        register: impl Fn(SchemaBuilder) -> SchemaBuilder + Send + Sync + 'static,
+    ) -> Self {
+        self.synchronize = Some(Arc::new(register));
+        self
+    }
 }
 
 impl fmt::Debug for OrmOptions {
     /// Writes the kind of database and the limits. The URL, the user and the password are left out.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OrmOptions")
+        let mut debug = f.debug_struct("OrmOptions");
+        debug
             .field("database", &kind_of(&self.url).map(|kind| kind.name()))
             .field("max_connections", &self.max_connections)
             .field("acquire_timeout", &self.acquire_timeout)
             .field("retry_attempts", &self.retry_attempts)
             .field("retry_delay", &self.retry_delay)
             .field("logging", &self.logging)
-            .field("migrations_run", &self.migrations.is_some())
-            .finish_non_exhaustive()
+            .field("migrations_run", &self.migrations.is_some());
+        #[cfg(feature = "synchronize")]
+        debug.field("synchronize", &self.synchronize.is_some());
+        debug.finish_non_exhaustive()
     }
 }

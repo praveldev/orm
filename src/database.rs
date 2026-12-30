@@ -23,13 +23,12 @@ pub struct Database<O> {
 }
 
 impl<O: 'static> Database<O> {
-    /// Connects, with retries, and runs the migrations of `options` (`DataSource.initialize`). `OrmModule` calls it.
-    /// Fails with [`OrmError`](crate::OrmError), or with the error of the migrations; the pool is closed then.
+    /// Connects, with retries, runs the migrations of `options` and then their `synchronize`
+    /// (`DataSource.initialize`). `OrmModule` calls it. Fails with [`OrmError`](crate::OrmError), or with the error of
+    /// one of the two; the pool is closed then.
     pub async fn connect(options: &OrmOptions) -> Result<Self> {
         let connection = connect::connect(options, &marker_name::<O>()).await?;
-        if let Some(migrate) = &options.migrations
-            && let Err(error) = migrate(connection.clone()).await
-        {
+        if let Err(error) = prepare(&connection, options).await {
             // The pool is useless now; a failure to close it adds nothing to the error that stops the start.
             let _ = connection.close_by_ref().await;
             return Err(error);
@@ -201,6 +200,23 @@ impl<O: 'static> Database<O> {
         }
     }
 
+    /// Runs the migrations of `M` that this database has not had yet (`dataSource.runMigrations`, `migration:run`), as
+    /// [`OrmOptions::migrations`] does at the start. Fails with the error of the first migration that fails, or when the
+    /// database had one that `M` does not know.
+    #[cfg(feature = "migrations")]
+    pub async fn run_migrations<M: crate::migrations::MigratorTrait>(&self) -> Result<()> {
+        use crate::migrations::{Direction, migrate};
+        migrate::<M>(self.connected()?, Direction::Up).await
+    }
+
+    /// Reverts the newest migration that this database had, with its `down` (`dataSource.undoLastMigration`,
+    /// `migration:revert`). Does nothing when there is none. Fails when the migration has no `down`.
+    #[cfg(feature = "migrations")]
+    pub async fn undo_last_migration<M: crate::migrations::MigratorTrait>(&self) -> Result<()> {
+        use crate::migrations::{Direction, migrate};
+        migrate::<M>(self.connected()?, Direction::Down).await
+    }
+
     /// Returns the sqlx pool, for plain SQL. Fails with [`OrmError::WrongDatabase`](crate::OrmError::WrongDatabase) when this is another kind of
     /// database.
     #[cfg(feature = "postgres")]
@@ -263,6 +279,20 @@ impl<O> fmt::Debug for Database<O> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Database<{}>", marker_name::<O>())
     }
+}
+
+/// Changes the tables as `options` ask, before the database is used: its migrations first, then `synchronize`. Fails
+/// with the error of the first that does.
+async fn prepare(connection: &DatabaseConnection, options: &OrmOptions) -> Result<()> {
+    if let Some(migrate) = &options.migrations {
+        migrate(connection.clone()).await?;
+    }
+    #[cfg(feature = "synchronize")]
+    if let Some(register) = &options.synchronize {
+        let schema = sea_orm::Schema::new(connection.get_database_backend()).builder();
+        register(schema).sync(connection).await?;
+    }
+    Ok(())
 }
 
 /// Returns the name of a marker type without its path, as it is written in a log.

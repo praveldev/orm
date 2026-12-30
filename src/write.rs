@@ -7,7 +7,7 @@ use sea_orm::{
     sea_query::{Expr, ExprTrait, IntoCondition, OnConflict, SimpleExpr},
 };
 
-use crate::Repository;
+use crate::{Repository, RowScope};
 
 /// Says whether `column` is part of the primary key.
 fn is_key<E: EntityTrait>(column: E::Column) -> bool {
@@ -84,11 +84,12 @@ where
     Ok((rows, set))
 }
 
-impl<E, O, C> Repository<E, O, C>
+impl<E, O, C, S> Repository<E, O, C, S>
 where
     E: EntityTrait,
     O: 'static,
     C: ConnectionTrait,
+    S: RowScope<E>,
 {
     /// Inserts or updates one row and returns it (`save`). A row whose key is not complete is inserted. Otherwise the
     /// row of that key is looked up: without one the row is inserted, with one only the fields that differ are written,
@@ -238,7 +239,7 @@ where
 
     /// Writes `expression` to `column` in every row that matches, and returns how many rows matched. Fails when the
     /// database does.
-    async fn write_column(
+    pub(crate) async fn write_column(
         &self,
         filter: impl IntoCondition,
         column: E::Column,

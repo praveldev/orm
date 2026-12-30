@@ -6,7 +6,7 @@ use sea_orm::{
     sea_query::{Expr, ExprTrait, IntoCondition, SimpleExpr},
 };
 
-use crate::Repository;
+use crate::{Repository, RowScope};
 
 /// Keeps [`Summable`] to the types of this module.
 mod sealed {
@@ -44,11 +44,12 @@ impl Summable for f64 {
     }
 }
 
-impl<E, O, C> Repository<E, O, C>
+impl<E, O, C, S> Repository<E, O, C, S>
 where
     E: EntityTrait,
     O: 'static,
     C: ConnectionTrait,
+    S: RowScope<E>,
 {
     /// Adds up `column` over the rows that match (`sum`), or returns `None` when there is no value to add. Choose `i64`
     /// for a column of whole numbers, which is exact, and `f64` otherwise: `i64` drops or rounds the fraction. Fails
@@ -108,7 +109,7 @@ where
         expression: SimpleExpr,
         filter: impl IntoCondition,
     ) -> Result<Option<T>> {
-        let value = E::find()
+        let value = S::scope(E::find())
             .select_only()
             .expr_as(expression, "value")
             .filter(filter)
