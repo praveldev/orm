@@ -1,0 +1,11 @@
+error: `#[unique]` takes no arguments
+  --> tests/ui/en_x7_no_arguments.rs:10:14
+   |
+10 |     #[unique(name)]
+   |              ^^^^
+
+error: `#[delete_date]` takes no arguments
+  --> tests/ui/en_x7_no_arguments.rs:12:21
+   |
+12 |     #[delete_date = "now"]
+   |                     ^^^^^

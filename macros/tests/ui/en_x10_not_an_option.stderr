@@ -1,0 +1,11 @@
+error: a row that is not deleted has no such time: write `Option<..>`
+  --> tests/ui/en_x10_not_an_option.rs:11:17
+   |
+11 |     deleted_at: ChronoDateTimeUtc,
+   |                 ^^^^^^^^^^^^^^^^^
+
+error: the column holds the time of the deletion: write a type of time, such as `Option<ChronoDateTimeUtc>`
+  --> tests/ui/en_x10_not_an_option.rs:20:14
+   |
+20 |     deleted: Option<bool>,
+   |              ^^^^^^^^^^^^

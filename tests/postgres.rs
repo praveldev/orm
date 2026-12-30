@@ -859,3 +859,126 @@ async fn sql_numbers_and_arrays() {
         }
     });
 }
+
+/// Versions of one table, for `synchronize`.
+macro_rules! version {
+    ($name:ident, $(#[$attribute:meta])*) => {
+        /// One version of the table.
+        mod $name {
+            use pravel_orm::prelude::*;
+
+            /// One person.
+            #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+            #[sea_orm(table_name = "sync_people")]
+            pub struct Model {
+                /// The key.
+                #[sea_orm(primary_key)]
+                pub id: i64,
+                /// The name.
+                $(#[$attribute])*
+                pub name: String,
+            }
+
+            /// No relations are declared.
+            #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+            pub enum Relation {}
+
+            impl ActiveModelBehavior for ActiveModel {}
+        }
+    };
+}
+
+version!(plain,);
+version!(unique, #[sea_orm(unique)]);
+version!(grouped, #[sea_orm(unique_key = "name")]);
+
+/// `synchronize` removes a unique key, whether it is a constraint, the index of a `unique_key` or the index that it
+/// added for `unique` itself.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn synchronize_removes_unique_keys() {
+    let (_tables, db) = server::fresh("DATABASE_URL", &["DROP TABLE IF EXISTS sync_people"]).await;
+    let start = async |register: fn(sea_orm::SchemaBuilder) -> sea_orm::SchemaBuilder| {
+        let options = OrmOptions::new(server::url())
+            .retry_attempts(1)
+            .synchronize(register);
+        Database::<ServerDb>::connect(&options).await.map(drop)
+    };
+    let insert = "INSERT INTO sync_people (name) VALUES ('Ada')";
+    for (first, second) in [
+        // A constraint that was made with the table.
+        (
+            (|s| s.register(unique::Entity)) as fn(sea_orm::SchemaBuilder) -> _,
+            None,
+        ),
+        // The index of a group.
+        (|s| s.register(grouped::Entity), None),
+        // The index that `synchronize` adds to a column that exists.
+        (
+            |s| s.register(plain::Entity),
+            Some((|s| s.register(unique::Entity)) as fn(sea_orm::SchemaBuilder) -> _),
+        ),
+    ] {
+        db.connection()
+            .execute_unprepared("DROP TABLE IF EXISTS sync_people")
+            .await
+            .unwrap();
+        start(first).await.unwrap();
+        if let Some(second) = second {
+            start(second).await.unwrap();
+        }
+        // The key is there before it is removed.
+        db.connection().execute_unprepared(insert).await.unwrap();
+        assert!(db.connection().execute_unprepared(insert).await.is_err());
+        db.connection()
+            .execute_unprepared("DELETE FROM sync_people")
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            start(|s| s.register(plain::Entity)).await.unwrap();
+        }
+        for _ in 0..2 {
+            db.connection().execute_unprepared(insert).await.unwrap();
+        }
+    }
+}
+
+/// A key that `synchronize` drops as a constraint does not take an index of the same name in another schema of the
+/// search path with it.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn synchronize_leaves_other_schemas_alone() {
+    let (_tables, db) = server::fresh(
+        "DATABASE_URL",
+        &[
+            "DROP TABLE IF EXISTS sync_people",
+            "DROP SCHEMA IF EXISTS sync_other CASCADE",
+            "CREATE SCHEMA sync_other",
+            "CREATE TABLE sync_other.people (name TEXT)",
+            "CREATE UNIQUE INDEX sync_people_name_key ON sync_other.people (name)",
+        ],
+    )
+    .await;
+    let start = async |register: fn(sea_orm::SchemaBuilder) -> sea_orm::SchemaBuilder| {
+        let options = OrmOptions::new(server::url())
+            .retry_attempts(1)
+            .connect_options(|options| {
+                options.set_schema_search_path("public,sync_other");
+            })
+            .synchronize(register);
+        Database::<ServerDb>::connect(&options).await.map(drop)
+    };
+    start(|s| s.register(unique::Entity)).await.unwrap();
+    for _ in 0..2 {
+        start(|s| s.register(plain::Entity)).await.unwrap();
+    }
+    let others: i64 = db
+        .query_one_tuple(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'sync_other'",
+            [],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(others, 1);
+}

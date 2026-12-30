@@ -1,0 +1,5 @@
+error: a table has one `#[delete_date]`
+  --> tests/ui/en_x11_two_delete_dates.rs:12:5
+   |
+12 |     #[delete_date]
+   |     ^^^^^^^^^^^^^^

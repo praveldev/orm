@@ -3,11 +3,12 @@
 use pravel::Result;
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait,
-    IdenStatic, IntoActiveModel, Iterable, ModelTrait, PrimaryKeyToColumn, QueryFilter, Value,
-    sea_query::{Expr, ExprTrait, IntoCondition, OnConflict, SimpleExpr},
+    IdenStatic, IntoActiveModel, Iterable, ModelTrait, PrimaryKeyToColumn, PrimaryKeyTrait,
+    QueryFilter, Value,
+    sea_query::{Expr, ExprTrait, IntoCondition, IntoValueTuple, OnConflict, SimpleExpr},
 };
 
-use crate::{Repository, RowScope};
+use crate::{EntityTarget, Repository, RowScope, repository::no_row};
 
 /// Says whether `column` is part of the primary key.
 fn is_key<E: EntityTrait>(column: E::Column) -> bool {
@@ -84,8 +85,9 @@ where
     Ok((rows, set))
 }
 
-impl<E, O, C, S> Repository<E, O, C, S>
+impl<Target, E, O, C, S> Repository<Target, O, C, S>
 where
+    Target: EntityTarget<Entity = E>,
     E: EntityTrait,
     O: 'static,
     C: ConnectionTrait,
@@ -118,6 +120,60 @@ where
             Ok(changed.update(&db).await?)
         } else {
             Ok(found)
+        }
+    }
+
+    /// Writes `changes` to the row with this primary key and returns the row (`update(id, dto)`). Takes an active
+    /// model, a model, or a DTO with `#[derive(DeriveIntoActiveModel)]`, where `None` leaves the column as it is.
+    ///
+    /// Only the `Set` fields are written; without any, all fields count, as with a model. When every field is `NotSet`,
+    /// it sends no `UPDATE`, runs no hook and returns the row as it is. A key inside `changes` is ignored. The hooks of
+    /// `ActiveModelBehavior` run as in [`update`](Self::update).
+    ///
+    /// Writes do not look at the mark of [`SoftDelete`](crate::SoftDelete): this changes deleted rows too.
+    ///
+    /// Fails with `DbErr::RecordNotFound` without such a row, which
+    /// [`OrmExceptionFilter`](crate::OrmExceptionFilter) answers with 404, and when the database does.
+    ///
+    /// ```no_run
+    /// # use pravel_orm::{Repository, prelude::*};
+    /// # mod user { use pravel_orm::prelude::*;
+    /// #   #[derive(Clone, Debug, PartialEq, DeriveEntityModel)] #[sea_orm(table_name = "users")]
+    /// #   pub struct Model { #[sea_orm(primary_key)] pub id: i64, pub name: String }
+    /// #   #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+    /// #   impl ActiveModelBehavior for ActiveModel {} }
+    /// # struct Main;
+    /// # #[derive(DeriveIntoActiveModel)] #[sea_orm(active_model = "user::ActiveModel")]
+    /// # struct UpdateUser { name: Option<String> }
+    /// # async fn run(users: Repository<user::Entity, Main>, dto: UpdateUser) -> pravel::Result<()> {
+    /// let user: user::Model = users.update_by_id(1, dto).await?;
+    /// # Ok(()) }
+    /// ```
+    pub async fn update_by_id(
+        &self,
+        id: impl Into<<E::PrimaryKey as PrimaryKeyTrait>::ValueType>,
+        changes: impl IntoActiveModel<E::ActiveModel>,
+    ) -> Result<E::Model>
+    where
+        E::Model: IntoActiveModel<E::ActiveModel>,
+        E::ActiveModel: Send,
+    {
+        let id = id.into();
+        let mut row = changes.into_active_model();
+        let fields = || E::Column::iter().filter(|column| !is_key::<E>(*column));
+        if !fields().any(|column| row.get(column).is_set()) {
+            fields().for_each(|column| row.reset(column));
+        }
+        if !fields().any(|column| row.get(column).is_set()) {
+            let found = E::find_by_id(id).one(&self.checked()).await?;
+            return Ok(found.ok_or_else(no_row::<E>)?);
+        }
+        for (key, value) in E::PrimaryKey::iter().zip(id.into_value_tuple()) {
+            row.try_set(key.into_column(), value)?;
+        }
+        match row.update(&self.checked()).await {
+            Err(DbErr::RecordNotUpdated) => Err(no_row::<E>().into()),
+            updated => Ok(updated?),
         }
     }
 

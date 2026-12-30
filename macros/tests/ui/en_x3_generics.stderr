@@ -1,0 +1,12 @@
+error: a table has no generic parameters: remove them
+ --> tests/ui/en_x3_generics.rs:7:15
+  |
+7 | struct Generic<T> {
+  |               ^^^
+
+error: a table has no generic parameters: remove them
+  --> tests/ui/en_x3_generics.rs:15:1
+   |
+15 | / where
+16 | |     i64: Copy,
+   | |______________^

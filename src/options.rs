@@ -154,9 +154,18 @@ impl OrmOptions {
     /// foreign keys (`synchronize`). **For development and tests only.** It runs after
     /// [`migrations_run`](Self::migrations_run), and an error stops the start.
     ///
-    /// It never drops or changes a table or a column; a column of another type is a warning in the log. It does drop
-    /// a unique key that the entity does not have any more. On SQLite it adds no foreign key to a table that exists.
-    /// Nodes that start together are not kept apart.
+    /// It never drops a table or a column, and never changes the type of one: another type is a warning in the log.
+    /// `#[sea_orm(renamed_from = "old_name")]` renames a column.
+    ///
+    /// It does drop a unique index that the entity does not declare, such as that of a removed `unique_key`, also one
+    /// that you or a migration added. On SQLite, the key that `unique` made together with the table stays when
+    /// `unique` is removed. It does not see the `WHERE` of a partial index, such as `WHERE deleted_at IS NULL`, nor on
+    /// SQLite the expression of an index: such a unique index is dropped. Each drop is a warning in the log.
+    ///
+    /// A new column of a table with rows must be an `Option` or have a `default_value`. A new column may be `unique`.
+    /// When two rows would share its default, the start fails: on SQLite the column is added and the start fails until
+    /// the rows differ; PostgreSQL and MySQL do not add the column, so write an `Option` there. On SQLite it adds no
+    /// foreign key to a table that exists. Nodes that start together are not kept apart.
     ///
     /// List every entity that a listed one refers to:
     /// `.synchronize(|schema| schema.register(User).register(Order))`.

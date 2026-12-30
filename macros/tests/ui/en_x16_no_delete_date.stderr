@@ -1,0 +1,54 @@
+error[E0599]: the method `find` exists for reference `&Repository<user::Model, MainDb, DatabaseConnection, LiveRows>`, but its trait bounds were not satisfied
+  --> tests/ui/en_x16_no_delete_date.rs:17:19
+   |
+ 9 | #[entity("users")]
+   | ------------------ doesn't satisfy `user::Entity: SoftDelete`
+...
+17 |     let _ = users.find().await;
+   |                   ^^^^ this is an associated function, not a method
+   |
+  ::: $WORKSPACE/src/soft_delete.rs
+   |
+   | pub struct LiveRows;
+   | ------------------- doesn't satisfy `LiveRows: RowScope<user::Entity>`
+   |
+   = note: found the following associated functions; to be used as methods, functions must have a `self` parameter
+note: the candidate is defined in the trait `pravel_orm::prelude::EntityTrait`
+  --> $CARGO/sea-orm-$VERSION/src/entity/base_entity.rs
+   |
+   |     fn find() -> Select<Self> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: the following trait bounds were not satisfied:
+           `user::Entity: SoftDelete`
+           which is required by `LiveRows: RowScope<user::Entity>`
+note: the trait `SoftDelete` must be implemented
+  --> $WORKSPACE/src/soft_delete.rs
+   |
+   | pub trait SoftDelete: EntityTrait {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: use associated function syntax instead
+   |
+17 -     let _ = users.find().await;
+17 +     let _ = Repository::<user::Model, MainDb, DatabaseConnection, LiveRows>::find().await;
+   |
+
+error[E0277]: `user::Entity` has no column for soft delete
+  --> tests/ui/en_x16_no_delete_date.rs:18:41
+   |
+18 |     let _ = db.soft_delete_repository::<User>();
+   |                                         ^^^^ this entity does not implement `SoftDelete`
+   |
+help: the trait `SoftDelete` is not implemented for `user::Entity`
+  --> tests/ui/en_x16_no_delete_date.rs:9:1
+   |
+ 9 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^
+   = note: mark a field with `#[delete_date]`, or write `impl SoftDelete for user::Entity { const DELETED_AT: Column = Column::DeletedAt; }`, or use `Repository`
+note: required by a bound in `pravel_orm::soft_delete::<impl pravel_orm::Database<O>>::soft_delete_repository`
+  --> $WORKSPACE/src/soft_delete.rs
+   |
+   | impl<O: 'static> Database<O> {
+...
+   |     pub fn soft_delete_repository<Target: EntityTarget<Entity: SoftDelete>>(
+   |                                                                ^^^^^^^^^^ required by this bound in `pravel_orm::soft_delete::<impl Database<O>>::soft_delete_repository`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -4,12 +4,12 @@ use std::{fmt, marker::PhantomData, time::Duration};
 
 use pravel::{BoxFuture, OnApplicationShutdown, Result, ShutdownSignal};
 use sea_orm::{
-    DatabaseConnection, DatabaseConnectionType, DbErr, EntityTrait, FromQueryResult, RuntimeErr,
+    DatabaseConnection, DatabaseConnectionType, DbErr, FromQueryResult, RuntimeErr,
     TransactionOptions, TransactionTrait, TryGetableMany, Value,
 };
 use sqlx::SqlSafeStr;
 
-use crate::{OrmOptions, Repository, Transaction, connect, sql};
+use crate::{EntityTarget, OrmOptions, Repository, Transaction, connect, sql};
 
 /// How long the shutdown waits for connections that are still in use.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -57,7 +57,7 @@ impl<O: 'static> Database<O> {
     }
 
     /// Returns a repository that was not injected (`getRepository`).
-    pub fn repository<E: EntityTrait>(&self) -> Repository<E, O> {
+    pub fn repository<Target: EntityTarget>(&self) -> Repository<Target, O> {
         Repository::new(self.connection.clone())
     }
 
@@ -289,8 +289,7 @@ async fn prepare(connection: &DatabaseConnection, options: &OrmOptions) -> Resul
     }
     #[cfg(feature = "synchronize")]
     if let Some(register) = &options.synchronize {
-        let schema = sea_orm::Schema::new(connection.get_database_backend()).builder();
-        register(schema).sync(connection).await?;
+        crate::synchronize::run(connection, register).await?;
     }
     Ok(())
 }

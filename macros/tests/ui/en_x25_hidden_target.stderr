@@ -1,0 +1,5 @@
+error: `Model` is a name of the generated module here: write `self::Model` for the one of this file
+  --> tests/ui/en_x25_hidden_target.rs:17:18
+   |
+17 |     #[belongs_to(Model)]
+   |                  ^^^^^

@@ -3,12 +3,10 @@
 use std::marker::PhantomData;
 
 use pravel::Result;
-use sea_orm::{
-    DatabaseExecutor, DatabaseTransaction, EntityTrait, FromQueryResult, TryGetableMany, Value,
-};
+use sea_orm::{DatabaseExecutor, DatabaseTransaction, FromQueryResult, TryGetableMany, Value};
 use sqlx::SqlSafeStr;
 
-use crate::{Repository, sql};
+use crate::{EntityTarget, Repository, sql};
 
 /// A transaction on the database of `O` (a `QueryRunner` that has begun a transaction). Dropping it without
 /// [`Transaction::commit`] rolls it back.
@@ -32,9 +30,9 @@ impl<O> Transaction<O> {
         &self.inner
     }
 
-    /// Returns the repository of `E` in this transaction (`manager.getRepository`), for code that has no repository
+    /// Returns the repository of `Target` in this transaction (`manager.getRepository`), for code that has no repository
     /// to pass to [`Repository::with_transaction`].
-    pub fn repository<E: EntityTrait>(&self) -> Repository<E, O, DatabaseExecutor<'_>> {
+    pub fn repository<Target: EntityTarget>(&self) -> Repository<Target, O, DatabaseExecutor<'_>> {
         Repository::new(DatabaseExecutor::Transaction(&self.inner))
     }
 

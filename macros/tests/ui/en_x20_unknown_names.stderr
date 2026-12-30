@@ -1,0 +1,26 @@
+error[E0599]: no variant, associated function, or constant named `Idd` found for enum `user::Column` in the current scope
+  --> tests/ui/en_x20_unknown_names.rs:17:29
+   |
+ 6 | #[entity("users")]
+   | ------------------ variant, associated function, or constant `Idd` not found for this enum
+...
+17 |     #[belongs_to(User, to = idd, on_delete = CASCADE)]
+   |                             ^^^ variant, associated function, or constant not found in `user::Column`
+   |
+help: there is a variant with a similar name
+   |
+17 -     #[belongs_to(User, to = idd, on_delete = CASCADE)]
+17 +     #[belongs_to(User, to = Id, on_delete = CASCADE)]
+   |
+
+error[E0599]: no variant, associated function, or constant named `CASCADE` found for enum `ForeignKeyAction` in the current scope
+  --> tests/ui/en_x20_unknown_names.rs:17:46
+   |
+17 |     #[belongs_to(User, to = idd, on_delete = CASCADE)]
+   |                                              ^^^^^^^ variant, associated function, or constant not found in `ForeignKeyAction`
+   |
+help: there is a variant with a similar name
+   |
+17 -     #[belongs_to(User, to = idd, on_delete = CASCADE)]
+17 +     #[belongs_to(User, to = idd, on_delete = Cascade)]
+   |

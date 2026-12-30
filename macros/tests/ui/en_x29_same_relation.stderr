@@ -1,0 +1,5 @@
+error: `author` and `author_id` would both be `Relation::Author`: rename one of them
+  --> tests/ui/en_x29_same_relation.rs:13:5
+   |
+13 |     author_id: i64,
+   |     ^^^^^^^^^

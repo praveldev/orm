@@ -1,0 +1,30 @@
+[package]
+name = "pravel-orm-macros"
+description = "The `#[entity]` attribute of pravel-orm: a syntax shell over the derives of SeaORM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../README.md"
+keywords = ["orm", "database", "sea-orm", "sql", "nestjs"]
+categories = ["database", "web-programming"]
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+# `pravel-orm` depends on this crate. Without a version, `cargo publish` leaves the dependency out.
+[dev-dependencies]
+pravel.workspace = true
+pravel-orm = { path = "..", features = ["sqlite", "synchronize", "with-chrono"] }
+serde = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+trybuild.workspace = true

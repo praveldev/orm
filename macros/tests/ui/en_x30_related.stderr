@@ -1,0 +1,17 @@
+error: `related` takes only `false`: `Related` is written without it
+  --> tests/ui/en_x30_related.rs:10:34
+   |
+10 |     #[belongs_to(Note, related = true)]
+   |                                  ^^^^
+
+error: `related` takes only `false`: `Related` is written without it
+  --> tests/ui/en_x30_related.rs:12:34
+   |
+12 |     #[belongs_to(Note, related = "no")]
+   |                                  ^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x30_related.rs:14:41
+   |
+14 |     #[belongs_to(Note, related = false, related = false)]
+   |                                         ^^^^^^^^^^^^^^^

@@ -1,0 +1,10 @@
+error[E0119]: conflicting implementations of trait `pravel_orm::prelude::ActiveModelBehavior` for type `ActiveModel`
+  --> tests/ui/en_x18_hooks_twice.rs:6:1
+   |
+ 6 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^ conflicting implementation for `ActiveModel`
+...
+12 | impl ActiveModelBehavior for user::ActiveModel {}
+   | ---------------------------------------------- first implementation here
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

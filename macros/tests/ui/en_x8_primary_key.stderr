@@ -1,0 +1,17 @@
+error: `#[primary_key]` takes nothing or `auto_increment = false`
+ --> tests/ui/en_x8_primary_key.rs:8:19
+  |
+8 |     #[primary_key(auto_increment = true)]
+  |                   ^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[primary_key]` takes nothing or `auto_increment = false`
+  --> tests/ui/en_x8_primary_key.rs:10:19
+   |
+10 |     #[primary_key(uuid)]
+   |                   ^^^^
+
+error: `#[primary_key]` takes nothing or `auto_increment = false`
+  --> tests/ui/en_x8_primary_key.rs:12:21
+   |
+12 |     #[primary_key = "c"]
+   |                     ^^^

@@ -1,0 +1,11 @@
+error: the name of the table is empty
+ --> tests/ui/en_x5_empty_name.rs:6:10
+  |
+6 | #[entity("")]
+  |          ^^
+
+error: a name with a dot is not a schema and a table: write the schema as `#[sea_orm(schema_name = "..")]`
+  --> tests/ui/en_x5_empty_name.rs:13:10
+   |
+13 | #[entity("app.teams")]
+   |          ^^^^^^^^^^^

@@ -9,8 +9,8 @@ use common::{Db, MainDb, Products, Users, database, item, membership, named, pro
 use pravel::ModuleOptions;
 use pravel::prelude::*;
 use pravel_orm::{
-    Database, FindOptions, LockMode, OrmError, OrmExceptionFilter, OrmModule, OrmOptions,
-    Repository, sea_orm, sqlx,
+    Database, EntityTarget, FindOptions, LockMode, OrmError, OrmExceptionFilter, OrmModule,
+    OrmOptions, Repository, SoftDelete, SoftDeleteRepository, sea_orm, sqlx,
 };
 use pravel_testing::{Test, request};
 use sea_orm::{
@@ -975,4 +975,174 @@ async fn loading_relations() {
         .unwrap();
     let ids: Vec<_> = parents.into_iter().map(|row| row.unwrap().id).collect();
     assert_eq!(ids, [1, 1, 2]);
+}
+
+/// The row of `user`, as a target of repositories: what `#[entity]` writes.
+impl EntityTarget for user::Model {
+    type Entity = user::Entity;
+}
+
+/// The notes, which can be deleted softly, with the row as a target.
+mod note {
+    use pravel_orm::EntityTarget;
+    use sea_orm::entity::prelude::*;
+
+    /// One note.
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "notes")]
+    pub struct Model {
+        /// The key, chosen by the database.
+        #[sea_orm(primary_key)]
+        pub id: i64,
+        /// When the note was deleted.
+        pub deleted_at: Option<ChronoDateTimeUtc>,
+    }
+
+    /// No relations are declared.
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+
+    impl EntityTarget for Model {
+        type Entity = Entity;
+    }
+
+    impl pravel_orm::SoftDelete for Entity {
+        const DELETED_AT: Column = Column::DeletedAt;
+    }
+}
+
+/// Returns a database with the tables of the users and the notes.
+async fn database_with_notes() -> std::sync::Arc<Db> {
+    let db = database().await;
+    db.connection()
+        .execute_unprepared(
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, deleted_at TEXT)",
+        )
+        .await
+        .unwrap();
+    db
+}
+
+/// Reads through a function that is generic over the entity, as code written before `EntityTarget`.
+async fn all_of<E: EntityTrait>(
+    repository: &Repository<E, MainDb>,
+) -> pravel::Result<Vec<E::Model>> {
+    repository.find().await
+}
+
+/// Reads live and deleted rows through a function that is generic over an entity with soft delete.
+async fn live_and_all<E: SoftDelete>(
+    repository: &SoftDeleteRepository<E, MainDb>,
+) -> pravel::Result<(usize, usize)> {
+    let live = repository.find().await?.len();
+    Ok((live, repository.with_deleted().find().await?.len()))
+}
+
+/// A row and an entity name the same repository, injected or not, in and outside a transaction.
+#[tokio::test]
+async fn a_row_and_an_entity_are_the_same_target() {
+    let db = database_with_notes().await;
+    let by_row: Repository<user::Model, MainDb> = db.repository();
+    let by_entity = db.repository::<user::Entity>();
+    let ada = by_row.insert(named("Ada")).await.unwrap();
+    assert_eq!(by_entity.find().await.unwrap(), std::slice::from_ref(&ada));
+    assert_eq!(
+        db.repository::<user::Model>().find().await.unwrap(),
+        all_of(&by_entity).await.unwrap()
+    );
+
+    db.transaction(async |tx| {
+        let row = tx.repository::<user::Model>();
+        let entity = tx.repository::<user::Entity>();
+        assert_eq!(row.find_one_by_id(ada.id).await?, Some(ada.clone()));
+        assert_eq!(entity.find_one_by_id(ada.id).await?, Some(ada.clone()));
+        let inside = by_row.with_transaction(tx);
+        assert_eq!(inside.count().await?, 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// Both `soft_delete_repository` take a row or an entity, and the generic code of an entity still works.
+#[tokio::test]
+async fn soft_delete_takes_a_row_or_an_entity() {
+    let db = database_with_notes().await;
+    let by_row: SoftDeleteRepository<note::Model, MainDb> = db.soft_delete_repository();
+    let by_entity = db.soft_delete_repository::<note::Entity>();
+    let first = by_row.insert(note::ActiveModel::default()).await.unwrap();
+    by_entity
+        .insert(note::ActiveModel::default())
+        .await
+        .unwrap();
+    assert!(by_row.soft_delete_by_id(first.id).await.unwrap());
+    assert_eq!(live_and_all(&by_entity).await.unwrap(), (1, 2));
+    assert_eq!(by_row.with_deleted().count().await.unwrap(), 2);
+
+    db.transaction(async |tx| {
+        let row = tx.soft_delete_repository::<note::Model>();
+        let entity = tx.soft_delete_repository::<note::Entity>();
+        assert_eq!(row.find().await?, entity.find().await?);
+        assert!(row.restore_by_id(first.id).await?);
+        assert_eq!(entity.with_deleted().count().await?, 2);
+        assert_eq!(entity.count().await?, 2);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// A provider that injects repositories of rows.
+#[injectable]
+impl RowService {
+    pub(self) fn constructor(
+        users: Repository<user::Model, MainDb>,
+        notes: SoftDeleteRepository<note::Model, MainDb>,
+        db: Database<MainDb>,
+    );
+
+    /// Writes a user and a note in one transaction, and returns how many of each there are.
+    pub async fn add(&self) -> Result<(u64, u64)> {
+        self.db
+            .transaction(async |tx| {
+                self.users.with_transaction(tx).insert(named("Ada")).await?;
+                self.notes
+                    .with_transaction(tx)
+                    .insert(note::ActiveModel::default())
+                    .await
+            })
+            .await?;
+        Ok((self.users.count().await?, self.notes.count().await?))
+    }
+}
+
+/// The application that lists repositories of rows.
+#[module(
+    imports = [OrmModule<MainDb>],
+    providers = [
+        RowService,
+        Repository<user::Model, MainDb>,
+        SoftDeleteRepository<note::Model, MainDb>,
+    ],
+)]
+struct RowModule;
+
+/// Repositories of rows are providers, and their futures can cross threads.
+#[tokio::test]
+async fn repositories_of_rows_are_injected() {
+    let module = Test::create_testing_module::<RowModule>()
+        .compile()
+        .await
+        .unwrap();
+    let service = module.get::<RowService>().unwrap();
+    let db = module.get::<Database<MainDb>>().unwrap();
+    db.connection()
+        .execute_unprepared(
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, deleted_at TEXT)",
+        )
+        .await
+        .unwrap();
+    assert_eq!(sendable(service.add()).await.unwrap(), (1, 1));
 }

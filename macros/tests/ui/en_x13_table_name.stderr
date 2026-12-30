@@ -1,0 +1,5 @@
+error: the name of the table is the argument of `#[entity]`
+ --> tests/ui/en_x13_table_name.rs:7:1
+  |
+7 | #[sea_orm(table_name = "users")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

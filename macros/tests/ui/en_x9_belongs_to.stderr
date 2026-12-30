@@ -1,0 +1,47 @@
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:17:5
+   |
+17 |     #[belongs_to]
+   |     ^^^^^^^^^^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:19:18
+   |
+19 |     #[belongs_to(on_delete = Cascade)]
+   |                  ^^^^^^^^^^^^^^^^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:21:18
+   |
+21 |     #[belongs_to("User")]
+   |                  ^^^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:23:24
+   |
+23 |     #[belongs_to(User, onDelete = Cascade)]
+   |                        ^^^^^^^^^^^^^^^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:25:24
+   |
+25 |     #[belongs_to(User, on_delete = "CASCADE")]
+   |                        ^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:27:45
+   |
+27 |     #[belongs_to(User, on_delete = Cascade, on_delete = SetNull)]
+   |                                             ^^^^^^^^^^^^^^^^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:29:23
+   |
+29 |     #[belongs_to(User on_delete = Cascade)]
+   |                       ^^^^^^^^^
+
+error: `#[belongs_to]` takes an entity, and then `to`, `on_delete`, `on_update` and `related = false`: `#[belongs_to(User, on_delete = Cascade)]`
+  --> tests/ui/en_x9_belongs_to.rs:31:5
+   |
+31 |     #[belongs_to = User]
+   |     ^^^^^^^^^^^^^^^^^^^^

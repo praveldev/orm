@@ -4,6 +4,7 @@
 mod entities;
 
 use entities::{
+    label::{Label, label},
     post::{self, Entity as Post, Status},
     tag::{self, Entity as Tag},
     user::{self, Entity as User},
@@ -27,6 +28,7 @@ impl ModuleOptions for MainDb {
                     "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
                     "CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users (id), \
                      title TEXT NOT NULL, status TEXT NOT NULL)",
+                    "CREATE TABLE labels (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL REFERENCES posts (id))",
                     "CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
                 ] {
                     db.execute_unprepared(statement).await?;
@@ -169,5 +171,28 @@ async fn an_application_needs_no_sea_orm_of_its_own() -> Result<()> {
     assert_eq!(blog.posts_of(&ada).await?, [first, second.clone()]);
     assert_eq!(blog.author_of(&second).await?, Some(ada));
     assert_eq!(blog.tag("rust").await?, Value::from("rust"));
+    Ok(())
+}
+
+/// EN17: `#[entity]` works through `pravel-orm` alone, also with a relation to an entity by hand.
+#[tokio::test]
+async fn an_entity_needs_no_sea_orm_of_its_own() -> Result<()> {
+    let app = Factory::create_application_context::<BlogModule>().await?;
+    let blog = app.get::<BlogService>();
+    let ada = blog.register("Ada").await?;
+    let post = blog.write(&ada, "First").await?;
+
+    let labels = blog.db.repository::<Label>();
+    let row = label::ActiveModel {
+        post_id: Set(post.id),
+        ..Default::default()
+    };
+    let label = labels.insert(row).await?;
+    let connection = labels.connection();
+    assert_eq!(
+        post.find_related(Label).all(connection).await?,
+        std::slice::from_ref(&label)
+    );
+    assert_eq!(label.find_related(Post).one(connection).await?, Some(post));
     Ok(())
 }

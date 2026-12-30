@@ -1,0 +1,17 @@
+error[E0119]: conflicting implementations of trait `pravel_orm::prelude::Related<user::Entity>` for type `team::Entity`
+  --> tests/ui/en_x22_both_refer.rs:19:18
+   |
+10 |     #[belongs_to(Team)]
+   |                  ---- first implementation here
+...
+19 |     #[belongs_to(User)]
+   |                  ^^^^ conflicting implementation for `team::Entity`
+
+error[E0119]: conflicting implementations of trait `pravel_orm::prelude::Related<team::Entity>` for type `user::Entity`
+  --> tests/ui/en_x22_both_refer.rs:19:18
+   |
+10 |     #[belongs_to(Team)]
+   |                  ---- first implementation here
+...
+19 |     #[belongs_to(User)]
+   |                  ^^^^ conflicting implementation for `user::Entity`

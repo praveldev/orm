@@ -10,10 +10,10 @@ use sea_orm::{
     sea_query::{IntoCondition, LockType},
 };
 
-use crate::{AllRows, Database, FindOptions, RowScope, Transaction, sql::Checked};
+use crate::{AllRows, Database, EntityTarget, FindOptions, RowScope, Transaction, sql::Checked};
 
 /// Names the types that a repository only knows about, without owning a value of them.
-type Marker<E, O, S> = PhantomData<fn() -> (E, O, S)>;
+type Marker<Target, O, S> = PhantomData<fn() -> (Target, O, S)>;
 
 /// How a row is locked until the end of the transaction (`lock: { mode }`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,12 +26,13 @@ pub enum LockMode {
 }
 
 /// Returns the error of a lookup that found no row of `E`. It names the table and no value of the filter.
-fn no_row<E: EntityTrait>() -> DbErr {
+pub(crate) fn no_row<E: EntityTrait>() -> DbErr {
     DbErr::RecordNotFound(format!("no row of `{}` matches", E::default().table_name()))
 }
 
 /// The rows of one entity (`Repository<User>`). List it in `providers`: `providers = [Repository<User, MainDb>]`.
-/// `E` is the SeaORM `Entity` of the table, usually imported as `User`, and `O` the marker of its database.
+/// `Target` is an [`EntityTarget`]: the SeaORM `Entity` of the table, usually imported as `User`, or a row type that
+/// implements the trait. `O` is the marker of its database.
 /// `C` is where it sends its queries; it is only ever written by [`Repository::with_transaction`].
 ///
 /// It holds a clone of the connection and no state: the same repository in two modules is two instances over one
@@ -44,12 +45,12 @@ fn no_row<E: EntityTrait>() -> DbErr {
 ///
 /// `S` says which rows the reads see: all of them, unless it is a
 /// [`SoftDeleteRepository`](crate::SoftDeleteRepository).
-pub struct Repository<E, O, C = DatabaseConnection, S = AllRows> {
+pub struct Repository<Target, O, C = DatabaseConnection, S = AllRows> {
     connection: C,
-    marker: Marker<E, O, S>,
+    marker: Marker<Target, O, S>,
 }
 
-impl<E, O, C, S> Repository<E, O, C, S> {
+impl<Target, O, C, S> Repository<Target, O, C, S> {
     /// Creates a repository that sends its queries to `connection`.
     pub(crate) fn new(connection: C) -> Self {
         Self {
@@ -59,8 +60,9 @@ impl<E, O, C, S> Repository<E, O, C, S> {
     }
 }
 
-impl<E, O, S> Injectable for Repository<E, O, DatabaseConnection, S>
+impl<Target, E, O, S> Injectable for Repository<Target, O, DatabaseConnection, S>
 where
+    Target: EntityTarget<Entity = E>,
     E: EntityTrait,
     O: 'static,
     S: RowScope<E>,
@@ -73,8 +75,9 @@ where
     }
 }
 
-impl<E, O, S> Repository<E, O, DatabaseConnection, S>
+impl<Target, E, O, S> Repository<Target, O, DatabaseConnection, S>
 where
+    Target: EntityTarget<Entity = E>,
     E: EntityTrait,
     O: 'static,
     S: RowScope<E>,
@@ -83,13 +86,14 @@ where
     pub fn with_transaction<'t>(
         &self,
         tx: &'t Transaction<O>,
-    ) -> Repository<E, O, DatabaseExecutor<'t>, S> {
+    ) -> Repository<Target, O, DatabaseExecutor<'t>, S> {
         Repository::new(DatabaseExecutor::Transaction(tx.connection()))
     }
 }
 
-impl<E, O, C, S> Repository<E, O, C, S>
+impl<Target, E, O, C, S> Repository<Target, O, C, S>
 where
+    Target: EntityTarget<Entity = E>,
     E: EntityTrait,
     O: 'static,
     C: ConnectionTrait,
@@ -267,6 +271,35 @@ where
         Ok(deleted.rows_affected > 0)
     }
 
+    /// Deletes the row with this primary key, which must be there (`delete(id)` with a check of `affected`): for a
+    /// handler, where a missing row is a 404. Use [`delete_by_id`](Self::delete_by_id) when it is fine.
+    ///
+    /// Fails with `DbErr::RecordNotFound` without one, which [`OrmExceptionFilter`](crate::OrmExceptionFilter) answers
+    /// with 404, and when the database does.
+    ///
+    /// ```no_run
+    /// # use pravel_orm::{Repository, prelude::*};
+    /// # mod user { use pravel_orm::prelude::*;
+    /// #   #[derive(Clone, Debug, PartialEq, DeriveEntityModel)] #[sea_orm(table_name = "users")]
+    /// #   pub struct Model { #[sea_orm(primary_key)] pub id: i64, pub name: String }
+    /// #   #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)] pub enum Relation {}
+    /// #   impl ActiveModelBehavior for ActiveModel {} }
+    /// # struct Main;
+    /// # async fn run(users: Repository<user::Entity, Main>) -> pravel::Result<()> {
+    /// users.delete_by_id_or_fail(1).await?;
+    /// # Ok(()) }
+    /// ```
+    pub async fn delete_by_id_or_fail(
+        &self,
+        id: impl Into<<E::PrimaryKey as PrimaryKeyTrait>::ValueType>,
+    ) -> Result<()> {
+        if self.delete_by_id(id).await? {
+            Ok(())
+        } else {
+            Err(no_row::<E>().into())
+        }
+    }
+
     /// Deletes the rows that match (`delete({ .. })`). Returns how many.
     pub async fn delete_by(&self, filter: impl IntoCondition) -> Result<u64> {
         let deleted = E::delete_many()
@@ -277,8 +310,9 @@ where
     }
 }
 
-impl<E, O, S> Repository<E, O, DatabaseExecutor<'_>, S>
+impl<Target, E, O, S> Repository<Target, O, DatabaseExecutor<'_>, S>
 where
+    Target: EntityTarget<Entity = E>,
     E: EntityTrait,
     O: 'static,
     S: RowScope<E>,

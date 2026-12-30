@@ -1,0 +1,28 @@
+error[E0428]: the name `user` is defined multiple times
+  --> tests/ui/en_x19_module_exists.rs:10:8
+   |
+ 6 | mod user {}
+   | -------- previous definition of the module `user` here
+...
+10 | struct User {
+   |        ^^^^ `user` redefined here
+   |
+   = note: `user` must be defined only once in the type namespace of this module
+
+error[E0432]: unresolved import `user`
+  --> tests/ui/en_x19_module_exists.rs:10:8
+   |
+10 | struct User {
+   |        ^^^^ no `Model` in `user`
+
+error[E0425]: cannot find type `Entity` in module `user`
+  --> tests/ui/en_x19_module_exists.rs:10:8
+   |
+10 | struct User {
+   |        ^^^^ not found in `user`
+
+error[E0425]: cannot find value `Entity` in module `user`
+  --> tests/ui/en_x19_module_exists.rs:10:8
+   |
+10 | struct User {
+   |        ^^^^ not found in `user`

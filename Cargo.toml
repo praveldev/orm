@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # The package of this file is a member too. The consumer is an application without `sea-orm` in its manifest.
-members = ["tests/consumer"]
+members = ["macros", "tests/consumer"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,15 +15,23 @@ pravel = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
 pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
 pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.1.0" }
 pravel-orm = { path = "." }
+pravel-orm-macros = { path = "macros", version = "=0.1.0" }
+proc-macro2 = "1"
+quote = "1"
 # The database layer of `pravel-orm`; its types are part of that crate's API. Databases, TLS and types of columns are
 # cargo features there. `macros` is always on: without it no entity can be derived.
 sea-orm = { version = "2.0.4", default-features = false, features = ["macros", "runtime-tokio", "sqlx-dep"] }
+# The trait with which `sync` of SeaORM reads a schema, which SeaORM does not re-export. Update it together with
+# `sea-orm`: the version is the one that `sea-orm` requires, or there are two.
+sea-schema = { version = "0.18.1", default-features = false }
 serde = "1"
 serde_json = "1"
 # The pool under SeaORM, for plain SQL through `pravel-orm`.
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio"] }
+syn = { version = "2", features = ["full"] }
 tokio = "1.55"
 tracing = "0.1.45"
+trybuild = "1"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt"] }
 
 [workspace.lints.rust]
@@ -87,13 +95,15 @@ migrations = [
 ]
 # Tables from the entities, for development and tests. It turns on a part of SeaORM that may change between its minor
 # versions.
-synchronize = ["sea-orm/schema-sync"]
+synchronize = ["sea-orm/schema-sync", "dep:sea-schema"]
 
 [dependencies]
 pravel.workspace = true
+pravel-orm-macros.workspace = true
 sea-orm.workspace = true
 # Without its command line.
 sea-orm-migration = { version = "2.0.4", default-features = false, optional = true }
+sea-schema = { workspace = true, optional = true }
 sqlx.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tracing.workspace = true

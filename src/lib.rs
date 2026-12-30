@@ -3,7 +3,8 @@
 //! | NestJS | pravel |
 //! |---|---|
 //! | `TypeOrmModule.forRoot(options)` | [`OrmModule<O>`] with a marker `O: ModuleOptions<Options = OrmOptions>` |
-//! | `TypeOrmModule.forFeature([User])`, `@InjectRepository(User)` | [`Repository<E, O>`] in `providers` and in `constructor` |
+//! | `TypeOrmModule.forFeature([User])`, `@InjectRepository(User)` | [`Repository<Target, O>`] in `providers` and in `constructor` |
+//! | `@Entity()`, `@PrimaryGeneratedColumn()`, `@ManyToOne` | [`macro@entity`] |
 //! | `DataSource` | [`Database<O>`] |
 //! | `dataSource.transaction(..)`, `QueryRunner` | [`Database::transaction`], [`Database::begin`] and [`Transaction`] |
 //! | `find({ where, order, skip, take })`, `findAndCount` | [`Repository::find_with`] and [`Repository::find_and_count`] with [`FindOptions`] |
@@ -142,6 +143,9 @@ mod options;
 mod repository;
 mod soft_delete;
 mod sql;
+#[cfg(feature = "synchronize")]
+mod synchronize;
+mod target;
 mod transaction;
 mod write;
 
@@ -170,6 +174,7 @@ mod write;
 /// By hand, without the prelude: `use pravel_orm::sea_orm::{self, entity::prelude::*};`. Without `self` the derives
 /// do not compile.
 pub mod prelude {
+    pub use pravel_orm_macros::entity;
     pub use sea_orm;
     pub use sea_orm::entity::prelude::*;
     pub use sea_orm::{Condition, FromQueryResult, IntoActiveModel, Set};
@@ -182,10 +187,12 @@ pub use filter::OrmExceptionFilter;
 pub use find_options::FindOptions;
 pub use module::OrmModule;
 pub use options::OrmOptions;
+pub use pravel_orm_macros::entity;
 pub use repository::{LockMode, Repository};
 pub use sea_orm;
 pub use soft_delete::{AllRows, LiveRows, RowScope, SoftDelete, SoftDeleteRepository};
 pub use sqlx;
+pub use target::EntityTarget;
 pub use transaction::Transaction;
 
 /// Compiles the Rust blocks of the README as doctests.

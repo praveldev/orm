@@ -1,0 +1,49 @@
+error[E0277]: the trait bound `Dto: EntityTrait` is not satisfied
+  --> tests/ui/en_x15_not_an_entity.rs:13:18
+   |
+13 |     #[belongs_to(Dto)]
+   |                  ^^^ unsatisfied trait bound
+   |
+help: the trait `EntityTrait` is not implemented for `Dto`
+  --> tests/ui/en_x15_not_an_entity.rs:6:1
+   |
+ 6 | struct Dto;
+   | ^^^^^^^^^^
+help: the trait `EntityTrait` is implemented for `note::Entity`
+  --> tests/ui/en_x15_not_an_entity.rs:9:1
+   |
+ 9 | #[entity("notes")]
+   | ^^^^^^^^^^^^^^^^^^
+   = note: required for `Dto` to implement `EntityTarget`
+   = note: this error originates in the derive macro `sea_orm::prelude::DeriveEntity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `from` exists for struct `RelationBuilder<note::Entity, Dto>`, but its trait bounds were not satisfied
+  --> tests/ui/en_x15_not_an_entity.rs:13:18
+   |
+ 6 | struct Dto;
+   | ---------- doesn't satisfy `Dto: EntityTrait`
+...
+13 |     #[belongs_to(Dto)]
+   |                  ^^^ this is an associated function, not a method
+   |
+   = note: found the following associated functions; to be used as methods, functions must have a `self` parameter
+note: the candidate is defined in the trait `From`
+  --> $RUST/core/src/convert/mod.rs
+   = note: the following trait bounds were not satisfied:
+           `Dto: EntityTrait`
+note: the trait `EntityTrait` must be implemented
+  --> $CARGO/sea-orm-$VERSION/src/entity/base_entity.rs
+   |
+   | pub trait EntityTrait: EntityName {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: use associated function syntax instead
+   |
+13 ~     #[belongs_to(RelationBuilder::<note::Entity, Dto>::from(Dto)]
+14 ~     dto_id))]
+   |
+
+error[E0599]: no associated function or constant named `Id` found for type `_` in the current scope
+  --> tests/ui/en_x15_not_an_entity.rs:13:18
+   |
+13 |     #[belongs_to(Dto)]
+   |                  ^^^ associated function or constant not found in `_`

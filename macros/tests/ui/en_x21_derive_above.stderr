@@ -1,0 +1,7 @@
+error[E0119]: conflicting implementations of trait `Clone` for type `user::Model`
+ --> tests/ui/en_x21_derive_above.rs:7:1
+  |
+6 | #[derive(Clone)]
+  |          ----- first implementation here
+7 | #[entity("users")]
+  | ^^^^^^^^^^^^^^^^^^ conflicting implementation for `user::Model`

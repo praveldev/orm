@@ -1,0 +1,32 @@
+error[E0277]: the trait bound `ActiveModel: ActiveModelBehavior` is not satisfied
+ --> tests/ui/en_x17_no_hooks.rs:6:1
+  |
+6 | #[entity("users", hooks)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ActiveModelBehavior` is not implemented for `ActiveModel`
+ --> tests/ui/en_x17_no_hooks.rs:6:1
+  |
+6 | #[entity("users", hooks)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `pravel_orm::prelude::EntityTrait::ActiveModel`
+ --> $CARGO/sea-orm-$VERSION/src/entity/base_entity.rs
+  |
+  | pub trait EntityTrait: EntityName {
+...
+  |     type ActiveModel: ActiveModelBehavior<Entity = Self>;
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `EntityTrait::ActiveModel`
+  = note: this error originates in the derive macro `sea_orm::prelude::DeriveEntity` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `ActiveModel: ActiveModelBehavior` is not satisfied
+ --> tests/ui/en_x17_no_hooks.rs:6:1
+  |
+6 | #[entity("users", hooks)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `ActiveModelBehavior` is not implemented for `ActiveModel`
+ --> tests/ui/en_x17_no_hooks.rs:6:1
+  |
+6 | #[entity("users", hooks)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: this error originates in the derive macro `sea_orm::DeriveEntityModel` which comes from the expansion of the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,0 +1,17 @@
+error: `#[primary_key]` is written twice
+ --> tests/ui/en_x12_twice.rs:9:5
+  |
+9 |     #[sea_orm(primary_key)]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[unique]` is written twice
+  --> tests/ui/en_x12_twice.rs:12:5
+   |
+12 |     #[unique]
+   |     ^^^^^^^^^
+
+error: `#[belongs_to]` is written twice
+  --> tests/ui/en_x12_twice.rs:15:5
+   |
+15 |     #[belongs_to(User)]
+   |     ^^^^^^^^^^^^^^^^^^^

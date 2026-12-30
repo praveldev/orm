@@ -1,3 +1,5 @@
 target/
 .DS_Store
 __MACOSX
+# The copy that `ui.rs` makes of the recorded messages.
+macros/tests/ui-run

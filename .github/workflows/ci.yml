@@ -33,9 +33,13 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    env:
+      # A skipped compile-fail suite is a failure here.
+      PRAVEL_REQUIRE_UI: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: rustup toolchain install "$PINNED" --profile minimal && rustup default "$PINNED"
+      # Recorded messages can quote the standard library, hence rust-src.
+      - run: rustup toolchain install "$PINNED" --profile minimal --component rust-src && rustup default "$PINNED"
       - run: cargo test --locked --workspace
       - run: cargo test --locked --workspace --all-features
       # Alone: with `--workspace`, the dev-dependencies of `pravel-orm` would turn on features that it forgot.

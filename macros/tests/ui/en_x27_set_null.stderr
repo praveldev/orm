@@ -1,0 +1,5 @@
+error: a column that is not nullable cannot be set to `NULL`: write `Option<..>` as the type of the field
+  --> tests/ui/en_x27_set_null.rs:10:40
+   |
+10 |     #[belongs_to(Category, on_delete = SetNull)]
+   |                                        ^^^^^^^

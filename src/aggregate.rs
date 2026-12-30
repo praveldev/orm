@@ -6,7 +6,7 @@ use sea_orm::{
     sea_query::{Expr, ExprTrait, IntoCondition, SimpleExpr},
 };
 
-use crate::{Repository, RowScope};
+use crate::{EntityTarget, Repository, RowScope};
 
 /// Keeps [`Summable`] to the types of this module.
 mod sealed {
@@ -44,8 +44,9 @@ impl Summable for f64 {
     }
 }
 
-impl<E, O, C, S> Repository<E, O, C, S>
+impl<Target, E, O, C, S> Repository<Target, O, C, S>
 where
+    Target: EntityTarget<Entity = E>,
     E: EntityTrait,
     O: 'static,
     C: ConnectionTrait,

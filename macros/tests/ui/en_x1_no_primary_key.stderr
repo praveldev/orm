@@ -1,0 +1,5 @@
+error: `User` has no primary key: mark a field with `#[primary_key]`
+ --> tests/ui/en_x1_no_primary_key.rs:7:8
+  |
+7 | struct User {
+  |        ^^^^
