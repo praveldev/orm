@@ -249,6 +249,144 @@ Traps:
 - Inside `transaction`, call `tx.query`, not `db.query`. The latter uses another connection, with the same problem as a repository without `with_transaction`.
 - With `MockDatabase`, a tuple reads the columns of a mock row in the order of the alphabet of their names.
 
+## Creating and changing tables
+
+**Not in 0.1.0:** the features `migrations` and `synchronize` come with the next release. 0.1.0 has `migrations_run` only.
+
+Nothing changes the tables unless the options ask for it:
+
+| `TypeOrmModule.forRoot` | `OrmOptions` | Use it for |
+|---|---|---|
+| `migrations` with `migrationsRun: true` | `migrations::<Migrator>()`, with the feature `migrations` | every database whose rows you want to keep |
+| `migrationsRun: true` | `migrations_run(..)` | another tool, such as `sqlx::migrate!`, or SQL of your own |
+| `synchronize: true` | `synchronize(..)`, with the feature `synchronize` | development and tests only |
+
+They run after connecting and before any other provider can use the database, `synchronize` last. An error stops the start.
+
+### Migrations in Rust
+
+NestJS:
+
+```ts
+export class CreateCats1700000000000 implements MigrationInterface {
+  async up(runner: QueryRunner) {
+    await runner.query('CREATE TABLE cats (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)');
+  }
+  async down(runner: QueryRunner) {
+    await runner.query('DROP TABLE cats');
+  }
+}
+
+TypeOrmModule.forRoot({ type: 'sqlite', database: ':memory:', migrations: [CreateCats1700000000000], migrationsRun: true });
+```
+
+pravel. The module `pravel_orm::migrations` is the prelude of `sea-orm-migration`, which you do not declare:
+
+```rust
+use pravel_orm::migrations::*;
+use pravel_orm::{Database, OrmOptions};
+
+/// Creates the table of cats.
+#[derive(DeriveMigrationName)]
+struct CreateCats;
+
+#[async_trait::async_trait]
+impl MigrationTrait for CreateCats {
+    /// Creates the table. Fails when the database does.
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let mut table = Table::create();
+        table.table("cats").col(pk_auto("id")).col(text_uniq("name"));
+        manager.create_table(table).await
+    }
+
+    /// Drops the table. Fails when the database does.
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.drop_table(Table::drop().table("cats").to_owned()).await
+    }
+}
+
+/// Lists the migrations, the oldest first.
+struct Migrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Migrator {
+    /// Returns every migration of the application.
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(CreateCats)]
+    }
+}
+
+/// Names the database.
+struct MainDb;
+
+/// Migrates at the start, and then reverts the last migration.
+#[pravel::main]
+async fn main() -> pravel::Result<()> {
+    let options = OrmOptions::new("sqlite::memory:").migrations::<Migrator>();
+    let db = Database::<MainDb>::connect(&options).await?;
+    db.execute("INSERT INTO cats (name) VALUES (?)", ["Tom".into()]).await?;
+
+    // `dataSource.undoLastMigration()`. `run_migrations` is `dataSource.runMigrations()`.
+    db.undo_last_migration::<Migrator>().await?;
+    assert!(db.execute("INSERT INTO cats (name) VALUES (?)", ["Tom".into()]).await.is_err());
+    Ok(())
+}
+```
+
+- **Give each migration a file of its own**, such as `m20260101_000001_create_cats.rs`: `DeriveMigrationName` takes the name of the file, and the database remembers a migration by that name.
+- **Several nodes that start together:** on PostgreSQL the first one migrates and the others wait for it. On MySQL nothing keeps them apart, so call `db.run_migrations::<Migrator>()` from the deployment, before the nodes start.
+- On PostgreSQL all pending migrations are one transaction. A statement that cannot run in one, such as `CREATE INDEX CONCURRENTLY`, needs `migrations_run(|db| async move { Ok(Migrator::up(&db, None).await?) })`, which waits for no other node.
+- `migrations` takes the place of `migrations_run`: the last call of the two wins.
+
+### `synchronize`
+
+`synchronize` creates what the tables of the listed entities lack: tables, columns, unique keys, indexes and foreign keys. **Use it for development and tests only.**
+
+```rust
+use pravel_orm::prelude::*;
+use pravel_orm::{Database, OrmOptions, Repository};
+
+/// The table of cats.
+mod cat {
+    use pravel_orm::prelude::*;
+
+    /// One cat.
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "cats")]
+    pub struct Model {
+        #[sea_orm(primary_key)]
+        pub id: i64,
+        #[sea_orm(unique)]
+        pub name: String,
+    }
+
+    /// No relations.
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+/// Names the database.
+struct MainDb;
+
+/// Creates the table from the entity and stores a cat.
+#[pravel::main]
+async fn main() -> pravel::Result<()> {
+    let options = OrmOptions::new("sqlite::memory:").synchronize(|schema| schema.register(cat::Entity));
+    let db = Database::<MainDb>::connect(&options).await?;
+    let cats: Repository<cat::Entity, MainDb> = db.repository();
+    let tom = cats.insert(cat::ActiveModel { name: Set("Tom".to_owned()), ..Default::default() }).await?;
+    assert_eq!(tom.name, "Tom");
+    Ok(())
+}
+```
+
+- **List every entity**, also those that a listed one refers to: `.synchronize(|schema| schema.register(User).register(Order))`. NestJS takes them from `entities`.
+- **It never drops or changes a table or a column**, where TypeORM does. A column of another type is a warning in the log. It does drop a unique key that the entity does not have any more.
+- On SQLite it adds no foreign key to a table that exists.
+- Nodes that start together are not kept apart.
+
 ## Options
 
 | `TypeOrmModule.forRoot` | `OrmOptions` |
@@ -258,7 +396,7 @@ Traps:
 | `connectTimeoutMS` | `acquire_timeout(..)`, 5 seconds |
 | `retryAttempts`, `retryDelay` | `retry_attempts(..)` (10), `retry_delay(..)` (3 seconds) |
 | `logging` | `logging(true)`: statements without their values |
-| `migrationsRun` | `migrations_run(..)` |
+| `migrations`, `migrationsRun`, `synchronize` | [Creating and changing tables](#creating-and-changing-tables) |
 | `extra` | `connect_options(..)` |
 
 A connection that was idle for a second or more is pinged before a query uses it, so one that the server has closed meanwhile is replaced without an error. A hotter one is used as it is: if the server closed it less than a second after its last use, as at a restart, its next query fails (503 with `OrmExceptionFilter`), and the pool drops it. `connect_options(|options| { options.test_before_acquire(true); })` pings before every query, `test_before_acquire(false)` never, and `test_before_acquire_if_idle_for(..)` sets another threshold.
@@ -268,14 +406,14 @@ A repository has `find`, `find_by`, `find_one_by`, `find_one_by_id`, `count`, `c
 ## Differences from NestJS
 
 - List each `Repository<E, O>` in `providers`; there is no `forFeature`. Several databases are several markers.
-- There is no `synchronize`: tables change by migrations only. Nodes that start together all run `migrations_run`, so give `sea-orm-migration` a lock of your own, or run it from the deployment.
+- `synchronize` takes the entities one by one, and never drops or changes a column. It is a feature of the crate, off by default.
 - `update` takes an active model, not a model: a model turned into one has no changed field, and nothing would be written.
 - A dropped transaction rolls back.
 - A test replaces `Database<O>` with `override_provider`, and then nothing connects.
 
 ## Not supported yet
 
-`synchronize`, `autoLoadEntities`, subscribers and listeners of entities, Mongoose and other stores that are not SQL.
+`autoLoadEntities`, subscribers and listeners of entities, Mongoose and other stores that are not SQL.
 
 ## For AI assistants
 

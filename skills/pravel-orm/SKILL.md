@@ -124,6 +124,11 @@ Repository: `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(
 
 `OrmOptions::new(url)` with `postgres://`, `mysql://` or `sqlite:`. Methods: `max_connections` (10; 1 for SQLite), `acquire_timeout` (5 s), `retry_attempts` (10), `retry_delay` (3 s), `logging(true)`, `migrations_run(..)`, `connect_options(..)`.
 
+Tables (`migrations` and `synchronize` are not in 0.1.0; they come with the next release):
+
+- Feature `migrations`: `OrmOptions::migrations::<Migrator>()` runs what is pending at the start. Write a migration with `use pravel_orm::migrations::*;` (the prelude of `sea-orm-migration`), one file each: its name is the name of the file. `db.run_migrations::<Migrator>()` and `db.undo_last_migration::<Migrator>()` run them by hand.
+- Feature `synchronize`: `OrmOptions::synchronize(|schema| schema.register(User).register(Order))` creates what the tables of the listed entities lack. Development and tests only. It never drops or changes a column.
+
 ## Plain SQL
 
 Not in 0.1.0; it comes with the next release. Entities and repositories are for simple rows; plain SQL is for joins, `EXISTS`, `ON CONFLICT` and aggregates.
@@ -180,7 +185,7 @@ async fn main() -> pravel::Result<()> {
 - Each module lists its `Repository<Entity, Marker>` in `providers` and imports `OrmModule<Marker>`.
 - `Value` is in both `pravel::prelude` and `pravel_orm::prelude`: a file that imports both and uses the name also needs `use pravel::Value;` or `use pravel_orm::sea_orm::Value;`.
 - One marker per database. Percent-encode `/`, `#`, `@` in passwords.
-- No `synchronize`: only migrations change tables. All nodes run `migrations_run`; give `sea-orm-migration` a lock or migrate from the deployment.
+- Never use `synchronize` for a database whose rows matter: write a migration. Nodes that start together wait for one another in `migrations` on PostgreSQL only; on MySQL migrate from the deployment. `migrations_run` takes no lock of its own.
 - The crate has never been run against MySQL.
 
 ## Testing
@@ -205,7 +210,8 @@ Create the tables first. `Database::from_connection(conn)` also accepts a SeaORM
 | `TypeOrmModule.forFeature([User])`, `@InjectRepository` | `Repository<User, MainDb>` in `providers` and `constructor` |
 | `repository.save(..)` | `insert` or `update` |
 | `findOneBy({ id })` | `find_one_by_id(id)` |
-| `synchronize: true`, `autoLoadEntities` | migrations |
+| `synchronize: true` in production | `migrations::<Migrator>()` |
+| `autoLoadEntities` | list each entity in `synchronize(..)` |
 | `manager.withRepository` forgotten in a transaction | `with_transaction(tx)` |
 
-Not supported: `synchronize`, `autoLoadEntities`, entity subscribers, non-SQL stores.
+Not supported: `autoLoadEntities`, entity subscribers, non-SQL stores.
