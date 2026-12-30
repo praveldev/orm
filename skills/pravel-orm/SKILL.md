@@ -1,6 +1,6 @@
 ---
 name: pravel-orm
-description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/typeorm. Use for PostgreSQL, MySQL or SQLite, TypeOrmModule, entities, InjectRepository, CRUD, transactions, raw SQL queries, migrations, or database errors."
+description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/typeorm. Use for PostgreSQL, MySQL or SQLite, TypeOrmModule, entities, InjectRepository, CRUD, transactions, soft delete, upsert, raw SQL queries, migrations, or database errors."
 ---
 
 # pravel-orm
@@ -23,8 +23,11 @@ Or `pravel add pravel-orm -F postgres,tls`. Testing also needs `pravel-testing`.
 | `tls` | encrypted connections |
 | `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal`, `with-bigdecimal` | column types of SeaORM; for serde on them, `with-json` too |
 | `mock` | `MockDatabase`, for tests |
+| `migrations`, `synchronize` | ways to create tables, see below |
 
 ## Minimal example
+
+It needs the features `sqlite` and `synchronize`.
 
 ```rust
 use pravel::prelude::*;
@@ -59,12 +62,9 @@ impl ModuleOptions for MainDb {
     type Options = OrmOptions;
     type Imports = ();
 
-    /// A real application takes the URL from its settings.
+    /// A real application takes the URL from its settings, and runs migrations in place of `synchronize`.
     async fn create((): ()) -> Result<OrmOptions> {
-        Ok(OrmOptions::new("sqlite::memory:").migrations_run(|db| async move {
-            db.execute_unprepared("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)").await?;
-            Ok(())
-        }))
+        Ok(OrmOptions::new("sqlite::memory:").synchronize(|schema| schema.register(User)))
     }
 }
 
@@ -109,14 +109,29 @@ async fn main() -> Result<(), AppError> {
 
 ## Common tasks
 
-Repository: `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(id)`, `count()`, `count_by(filter)`, `insert(row)`, `update(active_model)`, `delete_by_id(id)` (gives `bool`), `delete_by(filter)` (gives a count).
+**You must use the functions. Plain SQL is the last resort.** Take the first that can do the work:
+
+1. A method of the repository.
+2. A query of SeaORM on `repository.connection()`: joins, groups, subqueries.
+3. [Plain SQL](#plain-sql), only when 1 and 2 cannot express it (a recursive query, a window function, a feature of one database), with a comment that says why. Never for `INSERT`, `UPDATE`, `DELETE`, `ON CONFLICT`, sums, joins, `EXISTS` or `CREATE TABLE`.
+
+Methods of `Repository` (0.1.0 has only the plain finds, counts, `insert`, `update`, `delete_by_id` and `delete_by`):
+
+- Read: `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(id)`, `find_one_by_or_fail(filter)`, `find_one_by_id_or_fail(id)`, `exists_by(filter)`, `count()`, `count_by(filter)`.
+- With `FindOptions::new().filter(..).order_by_desc(column).skip(n).take(n)`: `find_with`, `find_one_with`, `find_and_count`, and `find_as::<T>` for some columns.
+- Numbers: `sum::<i64>(column, filter)`, `average`, `minimum`, `maximum`.
+- Write: `insert(row)`, `insert_many(rows)`, `save(row)`, `upsert(rows, [Column::Name])`, `update(active_model)`, `update_by(filter, changes)`, `increment(filter, column, n)`, `decrement(filter, column, n)`, `delete_by_id(id)` (gives `bool`), `delete_by(filter)` (gives a count).
+- In a transaction: `find_one_by_with_lock(filter, LockMode::..)`.
+
+Soft delete: a column `pub deleted_at: Option<ChronoDateTimeUtc>` (feature `with-chrono`), `impl SoftDelete for Entity { const DELETED_AT: Column = Column::DeletedAt; }`, and `SoftDeleteRepository<User, MainDb>` in place of `Repository<User, MainDb>` in `providers` and `constructor`. It adds `soft_delete_by_id`, `soft_delete_by`, `restore_by_id`, `restore_by` and `with_deleted()`. It hides deleted rows from its reads only: a plain `Repository`, queries of SeaORM (start them with `User::find_not_deleted()`) and plain SQL show them, writes change them, and `delete_by_id` removes for good.
 
 | Task | Code |
 |---|---|
 | Filter | `find_by(user::Column::Name.eq("Ada"))` (`ColumnTrait` is in the prelude) |
-| 404 when absent | `find_one_by_id(id).await?.ok_or_else(\|\| NotFoundException::new(""))?` |
+| 404 when absent | `find_one_by_id_or_fail(id).await?`, with `OrmExceptionFilter` |
 | Update | `let mut m = model.into_active_model(); m.name = Set(name); users.update(m).await?` (both names are in the prelude) |
-| Join, `EXISTS`, `ON CONFLICT`, aggregate | [plain SQL](#plain-sql) |
+| Join with a group | `User::find().select_only().column(..).column_as(note::Column::Id.count(), "notes").left_join(Note).group_by(user::Column::Id).into_model::<Author>().all(users.connection())` |
+| `EXISTS` | `count_by(user::Column::Id.in_subquery(..))` with a `QueryTrait::into_query` of the other entity |
 | Any other query | SeaORM: `User::find()...all(users.connection())`; other traits from `pravel_orm::sea_orm`, as `QueryOrder` |
 | Manual transaction | `let tx = db.begin().await?; ... tx.commit().await?;`; `begin_with(options)` for isolation |
 | Raw sqlx pool | `db.postgres_pool()?`, `mysql_pool()?`, `sqlite_pool()?` |
@@ -131,7 +146,7 @@ Tables (`migrations` and `synchronize` are not in 0.1.0; they come with the next
 
 ## Plain SQL
 
-Not in 0.1.0; it comes with the next release. Entities and repositories are for simple rows; plain SQL is for joins, `EXISTS`, `ON CONFLICT` and aggregates.
+Not in 0.1.0; it comes with the next release. **The last resort:** see the order in [Common tasks](#common-tasks). The example below shows only the calls; for these statements an application uses the repository.
 
 ```ts
 const cats = await dataSource.query('SELECT id, name FROM cats WHERE id > ?', [3]);
@@ -208,7 +223,8 @@ Create the tables first. `Database::from_connection(conn)` also accepts a SeaORM
 | NestJS habit | Write instead |
 |---|---|
 | `TypeOrmModule.forFeature([User])`, `@InjectRepository` | `Repository<User, MainDb>` in `providers` and `constructor` |
-| `repository.save(..)` | `insert` or `update` |
+| `dataSource.query('INSERT ..')`, `UPDATE`, `ON CONFLICT` as text | `insert`, `update_by`, `upsert` |
+| `softDelete` on a normal repository | `SoftDeleteRepository` |
 | `findOneBy({ id })` | `find_one_by_id(id)` |
 | `synchronize: true` in production | `migrations::<Migrator>()` |
 | `autoLoadEntities` | list each entity in `synchronize(..)` |
