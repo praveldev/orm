@@ -12,6 +12,7 @@
 //! | `manager.getRepository(User)` | [`Transaction::repository`] |
 //! | `@DeleteDateColumn`, `softDelete`, `restore`, `withDeleted` | [`SoftDelete`] and [`SoftDeleteRepository`] |
 //! | `migrations` with `migrationsRun`, `runMigrations` | `OrmOptions::migrations`, `Database::run_migrations`, cargo feature `migrations` |
+//! | `typeorm migration:run`, `migration:revert` and `migration:show` with a `DataSource` | `cli::Cli` in `examples/orm.rs`, cargo feature `migrations` |
 //! | `synchronize: true` | `OrmOptions::synchronize`, cargo feature `synchronize` |
 //! | `dataSource.query`, `queryRunner.query` | [`Database::query`], `query_one`, `query_tuples`, `query_one_tuple` and `execute`, also on [`Transaction`] |
 //! | a filter for `QueryFailedError` | [`OrmExceptionFilter`] |
@@ -129,6 +130,9 @@
 //! ```
 
 mod aggregate;
+/// The commands for the database (cargo feature `migrations`).
+#[cfg(feature = "migrations")]
+pub mod cli;
 #[cfg(doctest)]
 mod compile_errors;
 mod connect;

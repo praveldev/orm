@@ -3,3 +3,5 @@ target/
 __MACOSX
 # The copy that `ui.rs` makes of the recorded messages.
 macros/tests/ui-run
+# The same copy for the misuse suite of `tests/ui`.
+tests/ui-run

@@ -5,7 +5,13 @@
 // Clippy allows `unwrap` in test functions only, not in the helpers they share.
 #![allow(clippy::unwrap_used)]
 
+#[cfg(feature = "migrations")]
+#[path = "common/commands.rs"]
+mod commands;
 mod common;
+#[cfg(feature = "migrations")]
+#[path = "common/migrations.rs"]
+mod migrations;
 #[path = "common/server.rs"]
 mod server;
 
@@ -981,4 +987,49 @@ async fn synchronize_leaves_other_schemas_alone() {
         .unwrap()
         .unwrap();
     assert_eq!(others, 1);
+}
+
+/// CO11: of two `migration:run` at the same time, each names what it ran itself.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn two_migration_runs_at_the_same_time() {
+    let (_tables, _db) = server::fresh("DATABASE_URL", &commands::CLEAN).await;
+    let run = || commands::command::<migrations::Slow>("migration:run");
+    let ((first, mut one), (second, mut other)) = tokio::join!(run(), run());
+    assert_eq!((first, second), (0, 0), "{one} {other}");
+    if one["migrations"] == serde_json::json!([]) {
+        std::mem::swap(&mut one, &mut other);
+    }
+    assert_eq!(
+        one["migrations"],
+        serde_json::json!(["m1_first", "m5_slow"])
+    );
+    assert_eq!(other["migrations"], serde_json::json!([]));
+}
+
+/// CO11 and CO12: PostgreSQL has a run in one transaction, so that a failing migration leaves nothing.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_failing_migration_leaves_nothing() {
+    let (_tables, _db) = server::fresh("DATABASE_URL", &commands::CLEAN).await;
+    let (code, answer) = commands::command::<migrations::Broken>("migration:run").await;
+    assert_eq!(code, 1);
+    let error = answer["error"].as_str().unwrap();
+    assert!(error.ends_with("nothing was changed"), "{error}");
+    let (code, answer) = commands::command::<migrations::Broken>("migration:show").await;
+    assert_eq!(
+        (code, &answer["pending"]),
+        (1, &serde_json::json!(2)),
+        "{answer}"
+    );
+
+    let (code, answer) = commands::command::<migrations::Two>("migration:run").await;
+    assert_eq!(code, 0, "{answer}");
+    let (code, answer) = commands::command::<migrations::Two>("migration:revert").await;
+    assert_eq!(
+        (code, &answer["migrations"]),
+        (0, &serde_json::json!(["m2_second"]))
+    );
 }

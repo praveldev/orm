@@ -45,6 +45,8 @@ pub struct OrmOptions {
     pub(crate) logging: bool,
     pub(crate) configure: Option<Configure>,
     pub(crate) migrations: Option<Migrations>,
+    #[cfg(feature = "migrations")]
+    pub(crate) migrator: Option<Arc<dyn crate::migrations::AnyMigrator>>,
     #[cfg(feature = "synchronize")]
     pub(crate) synchronize: Option<Register>,
 }
@@ -62,6 +64,8 @@ impl OrmOptions {
             logging: false,
             configure: None,
             migrations: None,
+            #[cfg(feature = "migrations")]
+            migrator: None,
             #[cfg(feature = "synchronize")]
             synchronize: None,
         }
@@ -133,9 +137,20 @@ impl OrmOptions {
         self
     }
 
+    /// Names the migrations of this database without running them at the start (`migrations` with
+    /// `migrationsRun: false`). `pravel migration:run` runs them, and so does
+    /// [`Database::run_migrations`](crate::Database::run_migrations). The last call of this and
+    /// [`migrations`](Self::migrations) names them.
+    #[cfg(feature = "migrations")]
+    pub fn migrator<M: crate::migrations::MigratorTrait + 'static>(mut self) -> Self {
+        self.migrator = Some(crate::migrations::any_migrator::<M>());
+        self
+    }
+
     /// Runs the migrations of `M` that this database has not had yet, at the start, after connecting and before
     /// anything else can use it (`migrations` with `migrationsRun: true`). An error stops the start. It takes the place
-    /// of [`migrations_run`](Self::migrations_run): the last call of the two wins.
+    /// of [`migrations_run`](Self::migrations_run): the last call of the two wins. It names them for
+    /// `pravel migration:run` too, as [`migrator`](Self::migrator) does.
     ///
     /// **Several nodes that start together.** On PostgreSQL the first one migrates and the others wait for it. On MySQL
     /// nothing keeps them apart: call [`Database::run_migrations`](crate::Database::run_migrations) from the
@@ -147,7 +162,8 @@ impl OrmOptions {
     #[cfg(feature = "migrations")]
     pub fn migrations<M: crate::migrations::MigratorTrait + 'static>(self) -> Self {
         use crate::migrations::{Direction, migrate};
-        self.migrations_run(|db| async move { migrate::<M>(&db, Direction::Up).await })
+        self.migrator::<M>()
+            .migrations_run(|db| async move { migrate::<M>(&db, Direction::Up).await })
     }
 
     /// Creates what the tables of the listed entities lack at the start: tables, columns, unique keys, indexes and

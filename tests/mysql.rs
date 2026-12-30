@@ -5,7 +5,13 @@
 // Clippy allows `unwrap` in test functions only, not in the helpers they share.
 #![allow(clippy::unwrap_used)]
 
+#[cfg(feature = "migrations")]
+#[path = "common/commands.rs"]
+mod commands;
 mod common;
+#[cfg(feature = "migrations")]
+#[path = "common/migrations.rs"]
+mod migrations;
 #[path = "common/server.rs"]
 mod server;
 
@@ -121,4 +127,29 @@ async fn no_transaction_stays_open() {
 async fn a_wrong_password() {
     let (_tables, _db) = server::fresh("MYSQL_URL", &SCHEMA).await;
     server::a_wrong_password().await;
+}
+
+/// CO11 to CO13: the commands on MySQL, where the migrations before a failing one stay.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs MYSQL_URL"]
+async fn migration_commands() {
+    let (_tables, _db) = server::fresh("MYSQL_URL", &commands::CLEAN).await;
+    let (code, answer) = commands::command::<migrations::Broken>("migration:run").await;
+    assert_eq!(code, 1);
+    let error = answer["error"].as_str().unwrap();
+    assert!(error.contains("ran and stays so: m1_first"), "{error}");
+
+    let (code, answer) = commands::command::<migrations::Two>("migration:run").await;
+    assert_eq!(
+        (code, &answer["migrations"]),
+        (0, &serde_json::json!(["m2_second"]))
+    );
+    let (code, answer) = commands::command::<migrations::Two>("migration:show").await;
+    assert_eq!((code, &answer["pending"]), (0, &serde_json::json!(0)));
+    let (code, answer) = commands::command::<migrations::Two>("migration:revert").await;
+    assert_eq!(
+        (code, &answer["migrations"]),
+        (0, &serde_json::json!(["m2_second"]))
+    );
 }

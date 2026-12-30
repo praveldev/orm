@@ -1,0 +1,21 @@
+error[E0277]: `MainDb` does not implement `ModuleOptions`
+ --> tests/ui/cli_x1_no_module_options.rs:9:27
+  |
+9 |     Cli::new().database::<MainDb>();
+  |                --------   ^^^^^^ not the options of a module
+  |                |
+  |                required by a bound introduced by this call
+  |
+help: the trait `pravel_core::options::ModuleOptions` is not implemented for `MainDb`
+ --> tests/ui/cli_x1_no_module_options.rs:6:1
+  |
+6 | struct MainDb;
+  | ^^^^^^^^^^^^^
+  = note: implement `ModuleOptions` for the marker: it is the `forRoot` of this module
+note: required by a bound in `Cli::database`
+ --> src/cli.rs
+  |
+  | impl Cli {
+...
+  |     pub fn database<O: ModuleOptions<Options = OrmOptions>>(mut self) -> Self {
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Cli::database`

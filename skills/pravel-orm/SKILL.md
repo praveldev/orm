@@ -326,6 +326,41 @@ What `synchronize` does to a table that exists:
 
 It drops every unique index that the entity does not declare, also one that you or a migration added, with a warning in the log. It does not see the `WHERE` of a partial index (`WHERE deleted_at IS NULL`), nor on SQLite the expression of an index, so such a unique index is dropped too.
 
+## Migration commands
+
+Not in 0.1.0; they come with the next release, with the feature `migrations`. The application has the tool, `examples/orm.rs`:
+
+```rust,ignore
+//! The tool for the database.
+
+use shop::database::MainDb;
+
+/// Runs the command in the arguments. Add a line `.database::<Other>()` for another database.
+#[pravel::main]
+async fn main() -> std::process::ExitCode {
+    pravel_orm::cli::Cli::new().database::<MainDb>().run().await
+}
+```
+
+`cargo run --example orm -- migration:show | migration:run | migration:revert [--database <marker>] [--json]`. There is no `pravel migration:..` command yet, and no command that writes a migration: write the file and add it to the `Migrator`.
+
+- The options of the database name the migrations: `.migrations::<Migrator>()` also runs them at the start of the application, `.migrator::<Migrator>()` does not.
+- The first line names the database, and says `not on this machine` (`"remote": true`) for a server elsewhere. **`revert` always needs the word of the user, unless the database is known to be for development; so does `run` on a database elsewhere.** `on this machine` is no proof: `localhost` can be a tunnel to another server (`ssh`, `kubectl port-forward`, a cloud proxy).
+- Exit codes: 0; 1 for a failure, and for `show` with a migration that has not run; 2 for wrong arguments (nothing was done).
+- On SQLite, `show` and `revert` never create the file; `run` does with `mode=rwc`, and says so.
+- After a failure PostgreSQL has nothing of the run. SQLite and MySQL keep the migrations before the failing one, and what the failing one changed before its error.
+- One connection; on SQLite and MySQL run one command at a time.
+
+| Message | Do |
+|---|---|
+| `name no migrations` | add `.migrations::<Migrator>()` or `.migrator::<Migrator>()` |
+| `several databases` | `--database <marker>` |
+| `there is no database` | add `.database::<Marker>()` to `examples/orm.rs` |
+| `database file .. does not exist` | wrong folder or `DATABASE_URL`; ask before creating a new database |
+| `Migration file of version .. is missing` | wrong branch or database; do not edit the table of migrations |
+| `ran after .., but is before it in the list` | look at `applied_at` first (the times are from the clocks of the machines that ran them); move it to the end of the list only if it has run nowhere else; else a migration that undoes it |
+| `two migrations are named` | one name each; `DeriveMigrationName` takes the file name |
+
 ## A repository of your own
 
 Not in 0.1.0; `#[repository]` comes with the next release. **Decide first:**

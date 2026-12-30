@@ -210,7 +210,8 @@ impl<O: 'static> Database<O> {
     }
 
     /// Reverts the newest migration that this database had, with its `down` (`dataSource.undoLastMigration`,
-    /// `migration:revert`). Does nothing when there is none. Fails when the migration has no `down`.
+    /// `migration:revert`). Does nothing when there is none. Fails when the migration has no `down`, and, before it
+    /// changes anything, when a migration that is earlier in the list ran later than the one it would revert.
     #[cfg(feature = "migrations")]
     pub async fn undo_last_migration<M: crate::migrations::MigratorTrait>(&self) -> Result<()> {
         use crate::migrations::{Direction, migrate};
@@ -295,7 +296,7 @@ async fn prepare(connection: &DatabaseConnection, options: &OrmOptions) -> Resul
 }
 
 /// Returns the name of a marker type without its path, as it is written in a log.
-fn marker_name<O: ?Sized>() -> String {
+pub(crate) fn marker_name<O: ?Sized>() -> String {
     let full = std::any::type_name::<O>();
     let mut name = String::new();
     let mut segment = String::new();

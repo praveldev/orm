@@ -8,7 +8,7 @@
 
 > **Status: in development and not ready for production.** `pravel-orm` is an extension of [Pravel](https://github.com/praveldev/pravel), a Rust framework with the structure of NestJS. Its API may change before 1.0.
 
-`pravel-orm` is the counterpart of `@nestjs/typeorm`, on [SeaORM](https://www.sea-ql.org/SeaORM/). Every Rust block on this page is a doctest, on SQLite in memory. The crate is also tested with PostgreSQL 17. **It has never been run against MySQL.**
+`pravel-orm` is the counterpart of `@nestjs/typeorm`, on [SeaORM](https://www.sea-ql.org/SeaORM/). Every Rust block on this page is a doctest, on SQLite in memory, but the file of the [migration commands](#migration-commands), which needs your application: the documentation of `cli::Cli` has it as one. The crate is also tested with PostgreSQL 17. **It has never been run against MySQL.**
 
 ```toml
 pravel-orm = { version = "0.1.0", features = ["postgres", "tls", "migrations"] }
@@ -1076,6 +1076,61 @@ async fn main() -> pravel::Result<()> {
 - On PostgreSQL all pending migrations are one transaction. A statement that cannot run in one, such as `CREATE INDEX CONCURRENTLY`, needs `migrations_run(|db| async move { Ok(Migrator::up(&db, None).await?) })`, which waits for no other node.
 - `migrations` takes the place of `migrations_run`: the last call of the two wins.
 
+### Migration commands
+
+**Not in 0.1.0:** they come with the next release, with the feature `migrations`.
+
+NestJS gives its command line a `DataSource`. pravel has the tool in your application, `examples/orm.rs`:
+
+```rust,ignore
+//! The tool for the database.
+
+use shop::database::MainDb;
+
+/// Runs the command in the arguments. Add a line `.database::<Other>()` for another database.
+#[pravel::main]
+async fn main() -> std::process::ExitCode {
+    pravel_orm::cli::Cli::new().database::<MainDb>().run().await
+}
+```
+
+```bash
+cargo run --example orm -- migration:show     # [X] has run, [ ] has not
+cargo run --example orm -- migration:run      # runs those that have not
+cargo run --example orm -- migration:revert   # takes back the last one
+```
+
+`pravel migration:run` and the others follow with a release of the pravel CLI.
+
+- **Name the migrations in the options.** `.migrations::<Migrator>()` also runs them at the start of the application; `.migrator::<Migrator>()` only names them, for this tool. The last of the two calls names them.
+- **Only the options are created**, with the modules in their `Imports`. No controller or port starts, and neither the migrations nor `synchronize` of the chosen database run by themselves. An `OrmModule` among the `Imports` connects and runs what its own options run.
+- **The first line says which database:** `MainDb: PostgreSQL database shop, not on this machine`. Never the URL, host, user or password. Check it, and `DATABASE_URL`, before `run` or `revert`. It is read from the URL: a `map_sqlx_*_opts` that names another database is not seen. **`on this machine` is no proof:** `localhost` can be a tunnel to another server, as of `ssh`, `kubectl port-forward` or a cloud proxy.
+- `--database <marker>` chooses among several databases. `--json` prints one line, with `database`, `kind`, `migrations` and, for a server, `remote`; `show` adds `pending`, and `run` adds `created` when it created the SQLite file. A failure has only `error`.
+- **Exit codes:** 0; 1 for a failure, and for `migration:show` when a migration has not run; 2 for wrong arguments, and then nothing was done.
+- **SQLite:** `show` and `revert` fail when the file does not exist, and create nothing. `run` creates it when the URL has `mode=rwc`, and says so.
+- **One connection.** A migration that opens a transaction of its own and then also uses the `manager` waits for itself until the `acquire_timeout`.
+
+What stays after a failed `run` or `revert`:
+
+| Database | What stays |
+|---|---|
+| PostgreSQL | nothing: all of it is one transaction |
+| SQLite, MySQL | the migrations before the failing one, and whatever the failing one changed before its error. It is not recorded as run; a reverted one stays recorded |
+
+On SQLite and MySQL nothing keeps two runs apart: run one at a time, or each may name what the other did.
+
+| Message | Do |
+|---|---|
+| ``the options of `MainDb` name no migrations`` | add `.migrations::<Migrator>()` or `.migrator::<Migrator>()` |
+| `there are several databases` | add `--database <marker>` |
+| ``there is no database `Audit` `` | add `.database::<Audit>()` to `examples/orm.rs` |
+| ``the database file of `MainDb` does not exist`` | run in the folder in which the application runs, or fix `DATABASE_URL`; for a new database, `migration:run` with `mode=rwc` |
+| `is a database in memory` | use a file or a server |
+| ``Migration file of version `..` is missing`` | the database had a migration that the list lacks: check the branch and the database. Do not edit the table of migrations |
+| ``ran after `..`, but is before it in the list`` | nothing was reverted. The times come from the clocks of the machines that ran them: look at `applied_at` first. Move the named migration to the end of the list if it has run on no other database; else write a migration that undoes it |
+| `two migrations are named` | give each its own name; `DeriveMigrationName` takes the name of the file |
+| `cannot be reached` | start the server, or check the URL |
+
 ### `synchronize`
 
 `synchronize` creates what the tables of the listed entities lack: tables, columns, unique keys, indexes and foreign keys. **Use it for development and tests only.**
@@ -1150,7 +1205,7 @@ A connection that was idle for a second or more is pinged before a query uses it
 
 ## For AI assistants
 
-[skills/pravel-orm](skills/pravel-orm/SKILL.md) is an agent skill: one file with what an assistant needs to use this crate. Copy the folder to `.claude/skills/` of your project, or to the place where your tool looks for skills. Its Rust blocks run as tests. [AGENTS.md](AGENTS.md) is for assistants that work on this repository.
+[skills/pravel-orm](skills/pravel-orm/SKILL.md) is an agent skill: one file with what an assistant needs to use this crate. Copy the folder to `.claude/skills/` of your project, or to the place where your tool looks for skills. Its Rust blocks run as tests, but the file of the migration commands. [AGENTS.md](AGENTS.md) is for assistants that work on this repository.
 
 ## Contributing
 

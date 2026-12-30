@@ -1,10 +1,16 @@
 //! Checking the URL and connecting, with retries.
 
+#[cfg(feature = "migrations")]
+use std::{net::IpAddr, path::PathBuf};
+
 use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
 use sea_orm::{ConnectOptions, DatabaseConnection, DbErr, RuntimeErr};
 use url::Url;
+
+#[cfg(all(feature = "migrations", any(feature = "postgres", feature = "mysql")))]
+use sea_orm::DatabaseConnectionType;
 
 use crate::{OrmError, OrmOptions, options::DEFAULT_MAX_CONNECTIONS};
 
@@ -118,42 +124,355 @@ fn in_memory(url: &Url) -> bool {
             .any(|(key, value)| key == "mode" && value == "memory")
 }
 
-/// The texts that must never be written: the URL, the user and the password, as given and decoded.
-struct Secrets(Vec<String>);
+/// Returns the name of the file of a SQLite URL, as sqlx reads it: empty, or `:memory:`, for none.
+#[cfg(feature = "migrations")]
+fn sqlite_file(text: &str) -> String {
+    let rest = text.split_once(':').map_or("", |(_, rest)| rest);
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    let file = rest.split_once('?').map_or(rest, |(file, _)| file);
+    percent_decode_str(file).decode_utf8_lossy().into_owned()
+}
+
+/// Returns the name of the file that SQLite opens for a URL. sqlx has SQLite read a name that begins with `file:` as a
+/// URI, which has an authority, parameters and `%..` of its own.
+#[cfg(feature = "migrations")]
+fn sqlite_name_on_disk(text: &str) -> String {
+    let file = sqlite_file(text);
+    let file = match file.strip_prefix("file:") {
+        Some(uri) => {
+            let path = match uri.strip_prefix("//") {
+                Some(rest) => {
+                    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+                    if authority.is_empty() || authority.eq_ignore_ascii_case("localhost") {
+                        path
+                    } else {
+                        uri
+                    }
+                }
+                None => uri,
+            };
+            let path = path.split(['?', '#']).next().unwrap_or_default();
+            percent_decode_str(path).decode_utf8_lossy().into_owned()
+        }
+        None => file,
+    };
+    // SQLite on Windows reads `/C:/..` as `C:/..`.
+    match file.strip_prefix('/') {
+        Some(rest) if cfg!(windows) && rest.chars().nth(1) == Some(':') => rest.to_owned(),
+        _ => file,
+    }
+}
+
+/// Returns where the file of a SQLite URL is, a relative one in the current folder.
+#[cfg(feature = "migrations")]
+pub(crate) fn sqlite_path(text: &str) -> PathBuf {
+    let path = PathBuf::from(sqlite_name_on_disk(text));
+    match std::env::current_dir() {
+        Ok(folder) => folder.join(path),
+        Err(_) => path,
+    }
+}
+
+/// Tells whether the file of a SQLite URL may be named: not with an `@` in it, as when the URL was written like that of
+/// a server, with a user and a password.
+#[cfg(feature = "migrations")]
+pub(crate) fn may_name_file(text: &str) -> bool {
+    !sqlite_name_on_disk(text).contains('@')
+}
+
+/// Tells whether nothing of the database is left when the connection closes: in memory, or a temporary file of SQLite.
+#[cfg(feature = "migrations")]
+pub(crate) fn is_temporary(kind: Kind, text: &str, url: &Url) -> bool {
+    kind == Kind::Sqlite
+        && (in_memory(url) || matches!(sqlite_file(text).as_str(), "" | ":memory:"))
+}
+
+/// Tells whether an `@` stands behind the start of the path, parameters or fragment. A `/`, `?` or `#` in a password
+/// that is not written as `%2F`, `%3F` or `%23` does that, and then a part of the password is read as the database.
+#[cfg(feature = "migrations")]
+fn is_mistyped(text: &str) -> bool {
+    let rest = text.split_once(':').map_or("", |(_, rest)| rest);
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    rest.find(['/', '?', '#'])
+        .and_then(|start| rest.get(start..))
+        .is_some_and(|behind| behind.contains('@'))
+}
+
+/// Returns what a command calls the database: the name of the file of SQLite, the database of a server. Never a host,
+/// user or password. `None` when the URL names none, or looks as if a part of the password were read as the name.
+#[cfg(feature = "migrations")]
+pub(crate) fn database_name(kind: Kind, text: &str, url: &Url) -> Option<String> {
+    let name = if kind == Kind::Sqlite {
+        if !may_name_file(text) {
+            return None;
+        }
+        let file = sqlite_name_on_disk(text);
+        file.rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        if url.cannot_be_a_base() || url.fragment().is_some() || is_mistyped(text) {
+            return None;
+        }
+        let parameter = url
+            .query_pairs()
+            .filter(|(key, _)| kind == Kind::Postgres && key == "dbname")
+            .last()
+            .map(|(_, value)| value.into_owned());
+        parameter.unwrap_or_else(|| {
+            // As sqlx does, without every `/` at the start.
+            let path = url.path().trim_start_matches('/');
+            if path.contains('/') {
+                return String::new();
+            }
+            percent_decode_str(path).decode_utf8_lossy().into_owned()
+        })
+    };
+    // A name with an `@` may be a whole URL, with its password, put where the name belongs.
+    (!name.is_empty() && !name.contains('@')).then(|| name.replace(char::is_control, "?"))
+}
+
+/// Tells whether a URL names a database on this machine: a file of SQLite, or `localhost`, `127.0.0.0/8`, `::1` or a
+/// socket, in the URL and in its parameters `host` and `hostaddr`. A PostgreSQL URL without a host is not local, since
+/// `PGHOST` may name one.
+#[cfg(feature = "migrations")]
+pub(crate) fn is_local(kind: Kind, url: &Url) -> bool {
+    if kind == Kind::Sqlite {
+        return true;
+    }
+    let mut hosts: Vec<String> = url
+        .host_str()
+        .map(|host| percent_decode_str(host).decode_utf8_lossy().into_owned())
+        .into_iter()
+        .chain(parameters(url, &["host", "hostaddr"]))
+        .filter(|host| !host.is_empty())
+        .collect();
+    if hosts.is_empty() {
+        return kind == Kind::MySql;
+    }
+    // sqlx connects to this address, whatever host the URL names.
+    if kind == Kind::Postgres {
+        hosts.extend(std::env::var("PGHOSTADDR").ok());
+    }
+    hosts.iter().all(|host| {
+        let address = host.trim_start_matches('[').trim_end_matches(']');
+        host.starts_with('/')
+            || host.eq_ignore_ascii_case("localhost")
+            || address
+                .parse::<IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    })
+}
+
+/// Returns the values of the parameters of a URL that have one of the names.
+#[cfg(feature = "migrations")]
+fn parameters<'a>(url: &'a Url, names: &'a [&str]) -> impl Iterator<Item = String> + 'a {
+    url.query_pairs()
+        .filter(|(key, _)| names.contains(&key.as_ref()))
+        .map(|(_, value)| value.into_owned())
+}
+
+/// What must never be written: the URL and the password wherever they are, and names, such as the user, where they are
+/// words of their own.
+pub(crate) struct Secrets {
+    /// The URL and the password, as given and decoded.
+    texts: Vec<String>,
+    /// The user, and for a command the hosts.
+    names: Vec<String>,
+}
 
 impl Secrets {
     /// Collects the secrets of a URL.
-    fn of(text: &str, url: &Url) -> Self {
-        let mut secrets = vec![text.to_owned(), url.as_str().to_owned()];
-        for part in [url.username(), url.password().unwrap_or_default()] {
+    pub(crate) fn of(text: &str, url: &Url) -> Self {
+        let mut secrets = Self {
+            texts: vec![text.to_owned(), url.as_str().to_owned()],
+            names: Vec::new(),
+        };
+        for (part, is_name) in [
+            (url.username(), true),
+            (url.password().unwrap_or_default(), false),
+        ] {
             if part.is_empty() {
                 continue;
             }
-            secrets.push(part.to_owned());
+            let list = if is_name {
+                &mut secrets.names
+            } else {
+                &mut secrets.texts
+            };
+            list.push(part.to_owned());
             // As sqlx decodes them: `%XX` only, so that a `+` stays a `+`.
             let decoded = percent_decode_str(part).decode_utf8_lossy();
             if decoded != part {
-                secrets.push(decoded.into_owned());
+                list.push(decoded.into_owned());
             }
         }
         // sqlx also takes the user and the password as parameters of the URL.
-        secrets.extend(url.query_pairs().filter_map(|(key, value)| {
-            (matches!(key.as_ref(), "user" | "password") && !value.is_empty())
-                .then(|| value.into_owned())
-        }));
-        // The longest first, so that the URL goes before the password inside it.
-        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-        Self(secrets)
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "user" if !value.is_empty() => secrets.names.push(value.into_owned()),
+                "password" if !value.is_empty() => secrets.texts.push(value.into_owned()),
+                _ => {}
+            }
+        }
+        secrets.sort();
+        secrets
+    }
+
+    /// Puts the longest first, so that a secret goes before one inside it.
+    fn sort(&mut self) {
+        for list in [&mut self.texts, &mut self.names] {
+            list.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        }
+    }
+
+    /// Adds where the database is, which a command does not print either: the hosts and sockets of the URL, and the
+    /// host and user that the driver takes when the URL names none, such as those of `PGHOST` and `PGUSER`.
+    #[cfg(feature = "migrations")]
+    pub(crate) fn with_server(
+        mut self,
+        kind: Kind,
+        // Only a driver reads it.
+        #[cfg_attr(
+            not(any(feature = "postgres", feature = "mysql")),
+            allow(unused_variables)
+        )]
+        text: &str,
+        url: &Url,
+    ) -> Self {
+        // A SQLite URL has folders where the others have a host.
+        if kind == Kind::Sqlite {
+            return self;
+        }
+        for value in url
+            .host_str()
+            .map(str::to_owned)
+            .into_iter()
+            .chain(parameters(url, &["host", "hostaddr", "socket"]))
+        {
+            self.add(&value);
+        }
+        #[cfg(feature = "postgres")]
+        if kind == Kind::Postgres {
+            if let Ok(driver) = text.parse::<sqlx::postgres::PgConnectOptions>() {
+                self.add_postgres(&driver);
+            }
+            self.add(&std::env::var("PGHOSTADDR").unwrap_or_default());
+        }
+        #[cfg(feature = "mysql")]
+        if kind == Kind::MySql
+            && let Ok(driver) = text.parse::<sqlx::mysql::MySqlConnectOptions>()
+        {
+            self.add_mysql(&driver);
+        }
+        self
+    }
+
+    /// Adds what the pool of a connection was opened with, which `map_sqlx_*_opts` may have changed.
+    #[cfg(feature = "migrations")]
+    pub(crate) fn with_pool(
+        #[allow(unused_mut)] mut self,
+        // Only a server has something to add.
+        #[cfg_attr(
+            not(any(feature = "postgres", feature = "mysql")),
+            allow(unused_variables)
+        )]
+        connection: &DatabaseConnection,
+    ) -> Self {
+        #[cfg(feature = "postgres")]
+        if let DatabaseConnectionType::SqlxPostgresPoolConnection(_) = connection.inner {
+            let pool = connection.get_postgres_connection_pool();
+            self.add_postgres(&pool.connect_options());
+        }
+        #[cfg(feature = "mysql")]
+        if let DatabaseConnectionType::SqlxMySqlPoolConnection(_) = connection.inner {
+            let pool = connection.get_mysql_connection_pool();
+            self.add_mysql(&pool.connect_options());
+        }
+        self
+    }
+
+    /// Adds the host, socket and user of the driver of PostgreSQL.
+    #[cfg(all(feature = "migrations", feature = "postgres"))]
+    fn add_postgres(&mut self, driver: &sqlx::postgres::PgConnectOptions) {
+        self.add(driver.get_host());
+        self.add(driver.get_username());
+        if let Some(socket) = driver.get_socket() {
+            self.add(&socket.to_string_lossy());
+        }
+    }
+
+    /// Adds the host, socket and user of the driver of MySQL.
+    #[cfg(all(feature = "migrations", feature = "mysql"))]
+    fn add_mysql(&mut self, driver: &sqlx::mysql::MySqlConnectOptions) {
+        self.add(driver.get_host());
+        self.add(driver.get_username());
+        if let Some(socket) = driver.get_socket() {
+            self.add(&socket.to_string_lossy());
+        }
+    }
+
+    /// Adds a name to hide, also decoded and without the brackets of an IPv6 address.
+    #[cfg(feature = "migrations")]
+    fn add(&mut self, value: &str) {
+        let decoded = percent_decode_str(value).decode_utf8_lossy();
+        let bare = value.trim_start_matches('[').trim_end_matches(']');
+        for secret in [value, decoded.as_ref(), bare] {
+            if !secret.is_empty() {
+                self.names.push(secret.to_owned());
+            }
+        }
+        self.sort();
+    }
+
+    /// Hides the secrets in a text that a command prints, and replaces what rustls says about a certificate, which
+    /// lists the names of the server.
+    #[cfg(feature = "migrations")]
+    pub(crate) fn hide_for_command(&self, text: &str) -> String {
+        // Looked for before anything is hidden, which may change the words of it.
+        match text.split_once("invalid peer certificate") {
+            Some((before, _)) => format!(
+                "{}the certificate of the server was not accepted: check `sslmode` and `sslrootcert` of the URL, and the \
+                 host that it names",
+                self.hide(before)
+            ),
+            None => self.hide(text),
+        }
     }
 
     /// Replaces every secret in `text` with `***`.
-    fn hide(&self, text: &str) -> String {
+    pub(crate) fn hide(&self, text: &str) -> String {
         let mut hidden = text.to_owned();
-        for secret in &self.0 {
+        for secret in &self.texts {
             hidden = hidden.replace(secret.as_str(), "***");
+        }
+        for name in &self.names {
+            hidden = replace_word(&hidden, name);
         }
         hidden
     }
+}
+
+/// Replaces `word` with `***` where no letter, digit or `_` stands next to it, so that a host `db` leaves `dbname` as
+/// it is.
+fn replace_word(text: &str, word: &str) -> String {
+    let is_of_a_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut replaced = String::new();
+    let mut done = 0;
+    for (at, found) in text.match_indices(word) {
+        let end = at + found.len();
+        let before = text.get(..at).and_then(|text| text.chars().next_back());
+        let after = text.get(end..).and_then(|text| text.chars().next());
+        if before.is_some_and(is_of_a_word) || after.is_some_and(is_of_a_word) {
+            continue;
+        }
+        replaced.push_str(text.get(done..at).unwrap_or_default());
+        replaced.push_str("***");
+        done = end;
+    }
+    replaced.push_str(text.get(done..).unwrap_or_default());
+    replaced
 }
 
 /// Returns the sqlx error inside a SeaORM error, if there is one.
@@ -336,6 +655,161 @@ mod tests {
             connect.test_before_acquire(true);
         });
         assert_eq!(ping_of(&asked), (true, None));
+    }
+
+    /// CO6: the name of a database is its file or the last part of the URL, and never something of the user.
+    #[cfg(feature = "migrations")]
+    #[test]
+    fn a_database_is_named_without_secrets() {
+        let name = |kind, text: &str| database_name(kind, text, &Url::parse(text).unwrap());
+        let some = |text: &str| Some(text.to_owned());
+        let postgres = Kind::Postgres;
+        assert_eq!(
+            name(postgres, "postgres://ada:pw@host:5432/shop?sslmode=disable"),
+            some("shop")
+        );
+        assert_eq!(
+            name(postgres, "postgres://ada:pw@host/a?dbname=b"),
+            some("b")
+        );
+        assert_eq!(name(postgres, "postgres://ada:pw@host"), None);
+        // A `/`, `?` or `#` in a password that is not written as `%..` moves the rest of it out of the password.
+        for text in [
+            "postgres://ada:12/pw@host/shop",
+            "postgres://ada:12/secret#x@host/shop",
+            "postgres://ada:/secret?x@host/shop",
+            "postgres://ada:12#secret@host/shop",
+            "postgres://ada:12?secret@host/shop",
+            "postgres://ada:pa@ss/word@host/shop",
+            "postgres://ada:12/secret#x",
+            "postgres:secret",
+        ] {
+            assert_eq!(name(postgres, text), None, "{text}");
+        }
+        assert_eq!(name(postgres, "postgres://ada:pw@host//shop"), some("shop"));
+        assert_eq!(
+            name(Kind::MySql, "mysql://ada:pw@host/my%20shop"),
+            some("my shop")
+        );
+        for text in [
+            "sqlite:app.db?mode=rwc",
+            "sqlite://data/app.db",
+            "sqlite:data\\app.db",
+        ] {
+            assert_eq!(name(Kind::Sqlite, text), some("app.db"), "{text}");
+        }
+        for text in [
+            "sqlite::memory:",
+            "sqlite://",
+            "sqlite:%3Amemory%3A",
+            "sqlite:a?mode=memory",
+        ] {
+            let url = Url::parse(text).unwrap();
+            assert!(is_temporary(Kind::Sqlite, text, &url), "{text}");
+        }
+    }
+
+    /// 2.4: what counts as this machine.
+    #[cfg(feature = "migrations")]
+    #[test]
+    fn what_is_local() {
+        let local = |kind, text: &str| is_local(kind, &Url::parse(text).unwrap());
+        for text in [
+            "postgres://localhost/a",
+            "postgres://LocalHost:5432/a",
+            "postgres://127.0.0.1/a",
+            "postgres://127.8.9.1/a",
+            "postgres://[::1]/a",
+            "postgres://%2Fvar%2Frun%2Fpostgresql/a",
+            "postgres:///a?host=/var/run/postgresql",
+        ] {
+            assert!(local(Kind::Postgres, text), "{text}");
+        }
+        for text in [
+            "postgres:///a",
+            "postgres://db.internal/a",
+            "postgres://10.0.0.1/a",
+            "postgres://localhost.example.com/a",
+            "postgres://localhost/a?host=db.internal",
+            "postgres://localhost/a?hostaddr=10.0.0.1",
+            "postgres://db.internal/a?host=localhost",
+        ] {
+            assert!(!local(Kind::Postgres, text), "{text}");
+        }
+        assert!(local(Kind::MySql, "mysql:///a?socket=/tmp/mysql.sock"));
+        assert!(!local(
+            Kind::MySql,
+            "mysql://db.internal/a?socket=/tmp/mysql.sock"
+        ));
+        assert!(local(Kind::Sqlite, "sqlite://data/app.db"));
+    }
+
+    /// CO6: what a command prints has no host or socket, and no name of a certificate.
+    #[cfg(feature = "migrations")]
+    #[test]
+    fn a_command_hides_the_server() {
+        let text = "mysql://ada:pw@db.internal/shop?socket=%2Ftmp%2Fmy.sock";
+        let url = Url::parse(text).unwrap();
+        let secrets = Secrets::of(text, &url).with_server(Kind::MySql, text, &url);
+        let hidden = secrets.hide_for_command("no db.internal at /tmp/my.sock for ada");
+        assert_eq!(hidden, "no *** at *** for ***");
+        let text = "postgres://[::1]:5432/shop?host=other.internal&hostaddr=10.1.2.3";
+        let url = Url::parse(text).unwrap();
+        let secrets = Secrets::of(text, &url).with_server(Kind::Postgres, text, &url);
+        let hidden = secrets.hide_for_command("::1 other.internal 10.1.2.3");
+        assert_eq!(hidden, "*** *** ***");
+        let hidden = secrets.hide_for_command(
+            "error: invalid peer certificate: certificate is only valid for DnsName(\"a.example\")",
+        );
+        assert!(
+            hidden.starts_with("error: the certificate of the server"),
+            "{hidden}"
+        );
+        assert!(!hidden.contains("a.example"), "{hidden}");
+    }
+
+    /// CO6: a host or user is hidden as a word of its own, not inside another one.
+    #[test]
+    fn names_are_hidden_as_words() {
+        let hidden = |text: &str| replace_word(text, "db");
+        assert_eq!(
+            hidden("db: no db, 'db'@db.local"),
+            "***: no ***, '***'@***.local"
+        );
+        assert_eq!(hidden("dbname mongodb db_1 adb"), "dbname mongodb db_1 adb");
+    }
+
+    /// The file of a URI is the one that SQLite opens.
+    #[cfg(feature = "migrations")]
+    #[test]
+    fn the_file_of_a_uri() {
+        let windows = if cfg!(windows) {
+            "C:/data/app.db"
+        } else {
+            "/C:/data/app.db"
+        };
+        for (text, file) in [
+            ("sqlite:file:///C:/data/app.db", windows),
+            ("sqlite:file://localhost/data/app.db", "/data/app.db"),
+            ("sqlite:file:my%2520app.db", "my app.db"),
+            ("sqlite:file:app.db%3Fcache=shared", "app.db"),
+            ("sqlite:my%2520app.db", "my%20app.db"),
+        ] {
+            assert_eq!(sqlite_name_on_disk(text), file, "{text}");
+        }
+    }
+
+    /// A URL written like that of a server has a password in what SQLite takes for folders: nothing of it is named.
+    #[cfg(feature = "migrations")]
+    #[test]
+    fn a_name_with_a_password_is_not_shown() {
+        let text = "sqlite://scott:tiger@host/shop.db";
+        assert!(!may_name_file(text));
+        let name = |kind, text: &str| database_name(kind, text, &Url::parse(text).unwrap());
+        assert_eq!(name(Kind::Sqlite, text), None);
+        let text = "postgres://localhost/a?dbname=postgres%3A%2F%2Fada%3Apw%40host%2Fshop";
+        assert_eq!(name(Kind::Postgres, text), None);
+        assert_eq!(name(Kind::MySql, "mysql://host/ada%3Apw%40shop"), None);
     }
 
     /// OR-23: the reason of a failed attempt has no URL, user or password, however they are written.

@@ -1,0 +1,20 @@
+error[E0277]: the trait bound `Migrator: MigratorTrait` is not satisfied
+ --> tests/ui/cli_x3_no_migrator.rs:9:49
+  |
+9 |     OrmOptions::new("sqlite:app.db").migrator::<Migrator>();
+  |                                      --------   ^^^^^^^^ unsatisfied trait bound
+  |                                      |
+  |                                      required by a bound introduced by this call
+  |
+help: the trait `MigratorTrait` is not implemented for `Migrator`
+ --> tests/ui/cli_x3_no_migrator.rs:6:1
+  |
+6 | struct Migrator;
+  | ^^^^^^^^^^^^^^^
+note: required by a bound in `OrmOptions::migrator`
+ --> src/options.rs
+  |
+  | impl OrmOptions {
+...
+  |     pub fn migrator<M: crate::migrations::MigratorTrait + 'static>(mut self) -> Self {
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `OrmOptions::migrator`
