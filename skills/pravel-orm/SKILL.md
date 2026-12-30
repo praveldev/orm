@@ -1,6 +1,6 @@
 ---
 name: pravel-orm
-description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/typeorm. Use for PostgreSQL, MySQL or SQLite, TypeOrmModule, entities, InjectRepository, CRUD, transactions, soft delete, upsert, raw SQL queries, migrations, or database errors."
+description: "Databases for pravel (Rust) on SeaORM, the counterpart of @nestjs/typeorm. Use for PostgreSQL, MySQL or SQLite, TypeOrmModule, entities, InjectRepository, custom repositories, CRUD, transactions, soft delete, upsert, raw SQL queries, migrations, or database errors."
 ---
 
 # pravel-orm
@@ -326,6 +326,150 @@ What `synchronize` does to a table that exists:
 
 It drops every unique index that the entity does not declare, also one that you or a migration added, with a warning in the log. It does not see the `WHERE` of a partial index (`WHERE deleted_at IS NULL`), nor on SQLite the expression of an index, so such a unique index is dropped too.
 
+## A repository of your own
+
+Not in 0.1.0; `#[repository]` comes with the next release. **Decide first:**
+
+| Situation | Write |
+|---|---|
+| Each query is used in one place (the normal case) | `Repository<User, MainDb>` in the service, no class |
+| Two services need the same query, or a query is long enough to need a name | `#[repository(User, MainDb)]`, in `users_repository.rs` |
+| Deleted rows must be hidden | `SoftDeleteRepository<Note, MainDb>` in the service, no class |
+| Deleted rows must be hidden, and a class is needed for one of the reasons above | `#[repository(Note, MainDb, soft_delete)]` |
+| Every read must have a filter, such as the tenant | **not this class**: its own `find()` does not change `find_by`, `count`, `find_one_by_id` and the others, which stay callable and return the rows of every tenant |
+| Business rules, other providers, a transaction | a service, never the repository |
+
+```rust
+use pravel::prelude::*;
+use pravel_orm::prelude::*;
+use pravel_orm::sea_orm::QuerySelect;
+use pravel_orm::{Database, FindOptions, OrmModule, OrmOptions};
+
+/// One user.
+#[entity("users")]
+pub struct User {
+    #[primary_key]
+    pub id: i64,
+    pub name: String,
+    pub active: bool,
+}
+
+/// A note of a user.
+#[entity("notes")]
+pub struct Note {
+    #[primary_key]
+    pub id: i64,
+    #[belongs_to(User)]
+    pub user_id: i64,
+}
+
+/// The users.
+#[repository(User, MainDb)]
+impl UsersRepository {
+    /// Returns the active users, by name.
+    pub async fn find_active() -> Result<Vec<User>> {
+        let options = FindOptions::new().filter(user::Column::Active.eq(true)).order_by_asc(user::Column::Name);
+        self.find_with(options).await
+    }
+
+    /// Returns each name with the number of notes. A join with a group is a query of SeaORM.
+    pub async fn note_counts() -> Result<Vec<(String, i64)>> {
+        let query = User::find()
+            .select_only()
+            .column(user::Column::Name)
+            .column_as(note::Column::Id.count(), "notes")
+            .left_join(Note)
+            .group_by(user::Column::Id);
+        Ok(query.into_tuple().all(self.connection()).await?)
+    }
+}
+
+/// Keeps the users.
+#[injectable]
+impl UsersService {
+    fn constructor(users: UsersRepository, db: Database<MainDb>);
+
+    /// Stores a user, and returns the active ones. Both in one transaction.
+    pub async fn register(name: &str) -> Result<Vec<User>> {
+        let row = user::ActiveModel { name: Set(name.to_owned()), active: Set(true), ..Default::default() };
+        self.db
+            .transaction(async |tx| {
+                let users = self.users.with_transaction(tx);
+                users.insert(row).await?;
+                users.find_active().await
+            })
+            .await
+    }
+}
+
+/// Lists the class. `Repository<User, MainDb>` is not needed beside it.
+#[module(
+    imports = [OrmModule<MainDb>],
+    providers = [UsersRepository, UsersService],
+    exports = [UsersRepository, UsersService],
+)]
+pub struct UsersModule;
+
+/// Names the database.
+pub struct MainDb;
+
+impl ModuleOptions for MainDb {
+    type Options = OrmOptions;
+    type Imports = ();
+
+    /// Returns a database in memory with the tables.
+    async fn create((): ()) -> Result<OrmOptions> {
+        Ok(OrmOptions::new("sqlite::memory:").synchronize(|schema| schema.register(User).register(Note)))
+    }
+}
+
+/// Stores a user, and reads with a method of the class and one of `Repository`.
+#[pravel::main]
+async fn main() -> Result<()> {
+    let app = Factory::create_application_context::<UsersModule>().await?;
+    assert_eq!(app.get::<UsersService>().register("Ada").await?.len(), 1);
+    let users = app.get::<UsersRepository>();
+    assert_eq!(users.note_counts().await?, [("Ada".to_owned(), 0)]);
+    assert_eq!(users.count().await?, 1);
+    Ok(())
+}
+```
+
+- List `UsersRepository` in `providers`, and in `exports` for other modules. The module imports `OrmModule<MainDb>`. Do not list `Repository<User, MainDb>` as well.
+- A method leaves out `&self`; it is added when the body uses `self`. Every method of `Repository` is there: `self.find_by(..)`, `self.insert(..)`.
+- Queries of SeaORM end with `.all(self.connection())`, never with another connection: that is the transaction when there is one.
+- **In `transaction`, call `self.users.with_transaction(tx)` first.** It returns the same class, and your methods run in the transaction. Forgotten, they are not rolled back.
+- Give your methods names that `Repository` does not have. In the `#[repository]` block one with the same name wins, also in a transaction: make it `pub`, and call the hidden one with `(**self).find()`. `self.find()` is the method itself: E0733 in an `async fn`, but **another function compiles and never ends**. In a second block, such as the one for a lock below, an equal name is silently bypassed on the other connection and inside the `#[repository]` block.
+- With `soft_delete`, queries on `self.connection()` still see deleted rows: write `Note::find_not_deleted()`, not `Note::find()`. Updates change deleted rows too, and `delete_by_id`, `delete_by_id_or_fail` and `delete_by` remove rows for good.
+- In a test without a module: `UsersRepository::from(db.repository())`; with `soft_delete`: `from(db.soft_delete_repository())`. In a module: override `UsersRepository` or `Database<MainDb>`. Overriding `Repository<User, MainDb>` does not reach the class.
+
+A lock, or `with_deleted`, needs an ordinary block beside it, with `&self`:
+
+```text
+impl UsersRepository<DatabaseExecutor<'_>> {      // pravel_orm::sea_orm::DatabaseExecutor
+    pub async fn find_locked(&self, id: i64) -> Result<Option<User>> {
+        self.find_one_by_with_lock(user::Column::Id.eq(id), LockMode::PessimisticWrite).await
+    }
+}
+```
+
+| The compiler says | Do |
+|---|---|
+| the marker of the database is missing | `#[repository(User, MainDb)]` |
+| a repository has no other dependencies | remove `constructor` or `new`; take the other provider in a service |
+| a method of a repository has a body | write the query; none is derived from the name |
+| ``already makes the class injectable`` | remove `#[injectable]` or `#[controller]` from this block |
+| `OrmModule<MainDb>` does not export `UsersRepository` | list the class in `providers`, or import the module that exports it |
+| `this module does not provide Database<MainDb>` | import `OrmModule<MainDb>` in the module |
+| `has no column for soft delete` | mark a field with `#[delete_date]`, or remove `soft_delete` |
+| E0277 `EntityTarget` is not satisfied | the first argument is the row of `#[entity]`, or for a table by hand `user::Entity`, not `user::Model` |
+| E0283 "type annotations needed" at `UsersRepository::PAGE` | `<UsersRepository>::PAGE` |
+| E0428 the name is defined multiple times | remove the struct; the attribute writes it |
+| E0446 private type in public interface | make the row and the marker `pub` |
+| E0592 duplicate `with_transaction` | choose another name |
+| E0599 no `find_one_by_with_lock` or `with_deleted` | the ordinary block above; for `with_deleted`: `impl NotesRepository { .. }` |
+| E0733 recursion in an async fn | `(**self).find()` in place of `self.find()` |
+
 ## Plain SQL
 
 Not in 0.1.0; it comes with the next release. **The last resort:** see the order in [Common tasks](#common-tasks). The example below shows only the calls; for these statements an application uses the repository.
@@ -380,7 +524,7 @@ async fn main() -> pravel::Result<()> {
 - `transaction` commits on `Ok`, rolls back on `Err`; a dropped transaction rolls back.
 - `update` takes an active model; only `Set` fields are written. With an id and a DTO, use `update_by_id`.
 - Soft delete on SQLite: rows marked by a build from Git before the fix of the time hold `2026-01-02 15:00:00` and compare wrongly with bound times; convert them once, only for a column with a time zone (`DateTimeUtc`, `DateTimeWithTimeZone`): `UPDATE users SET deleted_at = strftime('%Y-%m-%dT%H:%M:%S+00:00', deleted_at) WHERE deleted_at LIKE '____-__-__ __:__:__'`. SQLite compares times as text: bind a value of the type of the column, prefer `ChronoDateTimeUtc` (for `ChronoDateTimeWithTimeZone`, offset zero), and do not use a `ChronoDateTimeLocal` column for soft delete on SQLite: the local offset changes, and `delete_by(DeletedAt.lt(..))` can then remove rows deleted after the limit.
-- Each module lists its `Repository<Entity, Marker>` in `providers` and imports `OrmModule<Marker>`.
+- Each module lists its `Repository<Entity, Marker>`, or the class of `#[repository]`, in `providers` and imports `OrmModule<Marker>`.
 - `Value` is in both `pravel::prelude` and `pravel_orm::prelude`: a file that imports both and uses the name also needs `use pravel::Value;` or `use pravel_orm::sea_orm::Value;`.
 - One marker per database. Percent-encode `/`, `#`, `@` in passwords.
 - Never use `synchronize` for a database whose rows matter: write a migration. Nodes that start together wait for one another in `migrations` on PostgreSQL only; on MySQL migrate from the deployment. `migrations_run` takes no lock of its own.
@@ -413,5 +557,6 @@ Create the tables first. `Database::from_connection(conn)` also accepts a SeaORM
 | `synchronize: true` in production | `migrations::<Migrator>()` |
 | `autoLoadEntities` | list each entity in `synchronize(..)` |
 | `manager.withRepository` forgotten in a transaction | `with_transaction(tx)` |
+| `Repository.extend({ .. })`, `@EntityRepository` | `#[repository(User, MainDb)]` |
 
 Not supported: `autoLoadEntities`, entity subscribers, non-SQL stores.

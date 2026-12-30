@@ -1,6 +1,6 @@
 [package]
 name = "pravel-orm-macros"
-description = "The `#[entity]` attribute of pravel-orm: a syntax shell over the derives of SeaORM"
+description = "The attributes `#[entity]` and `#[repository]` of pravel-orm: a syntax shell over SeaORM and its repositories"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -24,6 +24,7 @@ syn.workspace = true
 # `pravel-orm` depends on this crate. Without a version, `cargo publish` leaves the dependency out.
 [dev-dependencies]
 pravel.workspace = true
+pravel-testing.workspace = true
 pravel-orm = { path = "..", features = ["sqlite", "synchronize", "with-chrono"] }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

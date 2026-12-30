@@ -1,0 +1,11 @@
+error: a repository has no other dependencies, because they would stay outside its transactions. Take them and this repository in a service
+  --> tests/ui/rp_x6_constructor.rs:34:8
+   |
+34 |     fn constructor(cache: Cache);
+   |        ^^^^^^^^^^^
+
+error: a repository has no other dependencies, because they would stay outside its transactions. Take them and this repository in a service
+  --> tests/ui/rp_x6_constructor.rs:46:12
+   |
+46 |     pub fn new(cache: Arc<Cache>) -> Self {
+   |            ^^^

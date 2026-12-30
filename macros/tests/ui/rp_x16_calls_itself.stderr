@@ -1,0 +1,9 @@
+error[E0733]: recursion in an async fn requires boxing
+  --> tests/ui/rp_x16_calls_itself.rs:20:5
+   |
+20 |     pub async fn find() -> pravel::Result<Vec<User>> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+21 |         self.find().await
+   |         ----------------- recursive call here
+   |
+   = note: a recursive `async fn` call must introduce indirection such as `Box::pin` to avoid an infinitely sized future

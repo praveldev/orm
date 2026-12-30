@@ -1,0 +1,19 @@
+error[E0599]: no method named `find_one_by_with_lock` found for reference `&Notes<__PravelConnection>` in the current scope
+  --> tests/ui/rp_x13_one_connection.rs:22:14
+   |
+22 |         self.find_one_by_with_lock(note::Column::Id.eq(id), LockMode::PessimisticWrite).await
+   |              ^^^^^^^^^^^^^^^^^^^^^
+   |
+help: there is a method `find_one_with` with a similar name, but with different arguments
+  --> $WORKSPACE/src/repository.rs
+   |
+   | impl<Target, E, O, C, S> Repository<Target, O, C, S>
+...
+   |     pub async fn find_one_with(&self, options: FindOptions<E>) -> Result<Option<E::Model>> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `with_deleted` found for reference `&Notes<__PravelConnection>` in the current scope
+  --> tests/ui/rp_x13_one_connection.rs:27:14
+   |
+27 |         self.with_deleted().find().await
+   |              ^^^^^^^^^^^^ method not found in `&Notes<__PravelConnection>`

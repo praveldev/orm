@@ -1,0 +1,11 @@
+error: `#[repository]` goes on a block that declares the class: `impl UsersRepository { .. }`
+  --> tests/ui/rp_x3_not_a_block.rs:18:12
+   |
+18 | pub struct Users;
+   |            ^^^^^
+
+error: `#[repository]` goes on a block that declares the class: `impl UsersRepository { .. }`
+  --> tests/ui/rp_x3_not_a_block.rs:22:4
+   |
+22 | fn users() {}
+   |    ^^^^^

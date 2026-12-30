@@ -1,0 +1,121 @@
+error[E0277]: `OrmModule<MainDb>` does not export `Users`
+   --> tests/ui/rp_x11_not_provided.rs:38:54
+    |
+ 38 | #[module(imports = [OrmModule<MainDb>], providers = [Service])]
+    |                                                      ^^^^^^^ `Users` is not exported by this module
+    |
+    = note: if `OrmModule<MainDb>` owns `Users`, export it there; if another module owns it, import that module; if it belongs to your module, add it to `providers`
+    = note: a provider registered as `dyn Trait` is asked for as `Arc<dyn Trait>`, not as the type behind it
+    = note: pravel's own `Reflector` is taken by value, without `Arc`, and needs no provider
+help: the trait `Export<Users>` is not implemented for `OrmModule<MainDb>`
+      but trait `Export<pravel_orm::Database<MainDb>>` is implemented for it
+   --> $WORKSPACE/src/module.rs
+    |
+    | impl<O: ModuleOptions<Options = OrmOptions>> Export<Database<O>> for OrmModule<O> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for that trait implementation, expected `pravel_orm::Database<MainDb>`, found `Users`
+note: required for `__PravelWithoutClassScope` to implement `Resolve<Users, Import<0>>`
+   --> tests/ui/rp_x11_not_provided.rs:38:21
+    |
+ 38 | #[module(imports = [OrmModule<MainDb>], providers = [Service])]
+    | --------------------^^^^^^^^^----------------------------------
+    | |                   |
+    | |                   unsatisfied trait bound introduced here
+    | in this attribute macro expansion
+ 39 | struct WithoutClass;
+    |        ^^^^^^^^^^^^
+    = note: required for `Arc<Users>` to implement `ResolveFrom<__PravelWithoutClassScope, Import<0>>`
+    = note: required for `(Arc<Users>,)` to implement `ResolveAll<__PravelWithoutClassScope, (Import<0>,)>`
+note: required by a bound in `pravel::inject`
+   --> $PRAVEL/crates/core/src/injector.rs:148:22
+    |
+145 | pub async fn inject<T, S, V>(scope: &S) -> Result<T>
+...
+148 |     T::Dependencies: ResolveAll<S, V>,
+    |                      ^^^^^^^^^^^^^^^^ required by this bound in `inject`
+    = note: this error originates in the attribute macro `module` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: this module does not provide `pravel_orm::Database<MainDb>`
+   --> tests/ui/rp_x11_not_provided.rs:42:23
+    |
+ 42 | #[module(providers = [Users])]
+    |                       ^^^^^ `pravel_orm::Database<MainDb>` is not available here
+    |
+    = note: add `pravel_orm::Database<MainDb>` to `providers`, or import a module that exports it
+    = note: pravel's own `Reflector` is taken by value, without `Arc`, and needs no provider
+help: the trait `Resolve<pravel_orm::Database<MainDb>, _>` is not implemented for `__PravelWithoutDatabaseScope`
+      but trait `Resolve<Users, Own>` is implemented for it
+   --> tests/ui/rp_x11_not_provided.rs:42:23
+    |
+ 42 | #[module(providers = [Users])]
+    |                       ^^^^^
+    = help: for that trait implementation, expected `Users`, found `pravel_orm::Database<MainDb>`
+    = note: required for `Arc<pravel_orm::Database<MainDb>>` to implement `ResolveFrom<__PravelWithoutDatabaseScope, _>`
+    = note: required for `(Arc<pravel_orm::Database<MainDb>>,)` to implement `ResolveAll<__PravelWithoutDatabaseScope, (_,)>`
+note: required by a bound in `pravel::inject`
+   --> $PRAVEL/crates/core/src/injector.rs:148:22
+    |
+145 | pub async fn inject<T, S, V>(scope: &S) -> Result<T>
+...
+148 |     T::Dependencies: ResolveAll<S, V>,
+    |                      ^^^^^^^^^^^^^^^^ required by this bound in `inject`
+    = note: this error originates in the attribute macro `module` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `OrmModule<MainDb>` does not export `Users`
+   --> tests/ui/rp_x11_not_provided.rs:38:54
+    |
+ 38 | #[module(imports = [OrmModule<MainDb>], providers = [Service])]
+    |                                                      ^^^^^^^ `Users` is not exported by this module
+    |
+    = note: if `OrmModule<MainDb>` owns `Users`, export it there; if another module owns it, import that module; if it belongs to your module, add it to `providers`
+    = note: a provider registered as `dyn Trait` is asked for as `Arc<dyn Trait>`, not as the type behind it
+    = note: pravel's own `Reflector` is taken by value, without `Arc`, and needs no provider
+help: the trait `Export<Users>` is not implemented for `OrmModule<MainDb>`
+      but trait `Export<pravel_orm::Database<MainDb>>` is implemented for it
+   --> $WORKSPACE/src/module.rs
+    |
+    | impl<O: ModuleOptions<Options = OrmOptions>> Export<Database<O>> for OrmModule<O> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for that trait implementation, expected `pravel_orm::Database<MainDb>`, found `Users`
+note: required for `__PravelWithoutClassScope` to implement `Resolve<Users, Import<0>>`
+   --> tests/ui/rp_x11_not_provided.rs:38:21
+    |
+ 38 | #[module(imports = [OrmModule<MainDb>], providers = [Service])]
+    | --------------------^^^^^^^^^----------------------------------
+    | |                   |
+    | |                   unsatisfied trait bound introduced here
+    | in this attribute macro expansion
+ 39 | struct WithoutClass;
+    |        ^^^^^^^^^^^^
+    = note: required for `Arc<Users>` to implement `ResolveFrom<__PravelWithoutClassScope, Import<0>>`
+    = note: required for `(Arc<Users>,)` to implement `ResolveAll<__PravelWithoutClassScope, (Import<0>,)>`
+note: required by a bound in `dependency_depth`
+   --> $PRAVEL/crates/core/src/injector.rs:155:34
+    |
+155 | pub const fn dependency_depth<D: ResolveAll<S, V>, S: Sync, V>() -> usize {
+    |                                  ^^^^^^^^^^^^^^^^ required by this bound in `dependency_depth`
+    = note: this error originates in the attribute macro `module` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: this module does not provide `pravel_orm::Database<MainDb>`
+   --> tests/ui/rp_x11_not_provided.rs:42:23
+    |
+ 42 | #[module(providers = [Users])]
+    |                       ^^^^^ `pravel_orm::Database<MainDb>` is not available here
+    |
+    = note: add `pravel_orm::Database<MainDb>` to `providers`, or import a module that exports it
+    = note: pravel's own `Reflector` is taken by value, without `Arc`, and needs no provider
+help: the trait `Resolve<pravel_orm::Database<MainDb>, _>` is not implemented for `__PravelWithoutDatabaseScope`
+      but trait `Resolve<Users, Own>` is implemented for it
+   --> tests/ui/rp_x11_not_provided.rs:42:23
+    |
+ 42 | #[module(providers = [Users])]
+    |                       ^^^^^
+    = help: for that trait implementation, expected `Users`, found `pravel_orm::Database<MainDb>`
+    = note: required for `Arc<pravel_orm::Database<MainDb>>` to implement `ResolveFrom<__PravelWithoutDatabaseScope, _>`
+    = note: required for `(Arc<pravel_orm::Database<MainDb>>,)` to implement `ResolveAll<__PravelWithoutDatabaseScope, (_,)>`
+note: required by a bound in `dependency_depth`
+   --> $PRAVEL/crates/core/src/injector.rs:155:34
+    |
+155 | pub const fn dependency_depth<D: ResolveAll<S, V>, S: Sync, V>() -> usize {
+    |                                  ^^^^^^^^^^^^^^^^ required by this bound in `dependency_depth`
+    = note: this error originates in the attribute macro `module` (in Nightly builds, run with -Z macro-backtrace for more info)

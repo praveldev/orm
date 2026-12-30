@@ -1,0 +1,26 @@
+error[E0308]: mismatched types
+  --> tests/ui/rp_x12_other_database.rs:25:28
+   |
+25 |     users.with_transaction(tx);
+   |           ---------------- ^^ expected `&Transaction<MainDb>`, found `&Transaction<OtherDb>`
+   |           |
+   |           arguments to this method are incorrect
+   |
+   = note: expected reference `&Transaction<MainDb>`
+              found reference `&Transaction<OtherDb>`
+note: method defined here
+  --> tests/ui/rp_x12_other_database.rs:20:1
+   |
+20 | #[repository(User, MainDb)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: the `with_transaction` call is resolved to the method in `Users`, shadowing the method of the same name on the inherent impl for `pravel_orm::Repository<Target, O, pravel_orm::prelude::DatabaseConnection, S>`
+  --> tests/ui/rp_x12_other_database.rs:25:11
+   |
+25 |     users.with_transaction(tx);
+   |           ^^^^^^^^^^^^^^^^ refers to `Users::with_transaction`
+   = note: this error originates in the attribute macro `repository` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: you might have meant to call the other method; you can use the fully-qualified path to call it explicitly
+   |
+25 -     users.with_transaction(tx);
+25 +     Repository::with_transaction(&users, tx);
+   |

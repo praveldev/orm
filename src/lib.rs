@@ -5,6 +5,7 @@
 //! | `TypeOrmModule.forRoot(options)` | [`OrmModule<O>`] with a marker `O: ModuleOptions<Options = OrmOptions>` |
 //! | `TypeOrmModule.forFeature([User])`, `@InjectRepository(User)` | [`Repository<Target, O>`] in `providers` and in `constructor` |
 //! | `@Entity()`, `@PrimaryGeneratedColumn()`, `@ManyToOne` | [`macro@entity`] |
+//! | `Repository.extend({ .. })`, `@EntityRepository` | [`macro@repository`] |
 //! | `DataSource` | [`Database<O>`] |
 //! | `dataSource.transaction(..)`, `QueryRunner` | [`Database::transaction`], [`Database::begin`] and [`Transaction`] |
 //! | `find({ where, order, skip, take })`, `findAndCount` | [`Repository::find_with`] and [`Repository::find_and_count`] with [`FindOptions`] |
@@ -174,7 +175,7 @@ mod write;
 /// By hand, without the prelude: `use pravel_orm::sea_orm::{self, entity::prelude::*};`. Without `self` the derives
 /// do not compile.
 pub mod prelude {
-    pub use pravel_orm_macros::entity;
+    pub use pravel_orm_macros::{entity, repository};
     pub use sea_orm;
     pub use sea_orm::entity::prelude::*;
     pub use sea_orm::{Condition, FromQueryResult, IntoActiveModel, Set};
@@ -187,7 +188,7 @@ pub use filter::OrmExceptionFilter;
 pub use find_options::FindOptions;
 pub use module::OrmModule;
 pub use options::OrmOptions;
-pub use pravel_orm_macros::entity;
+pub use pravel_orm_macros::{entity, repository};
 pub use repository::{LockMode, Repository};
 pub use sea_orm;
 pub use soft_delete::{AllRows, LiveRows, RowScope, SoftDelete, SoftDeleteRepository};

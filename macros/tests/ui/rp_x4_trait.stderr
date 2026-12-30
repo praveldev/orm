@@ -1,0 +1,13 @@
+error: `#[repository]` goes on the block with the methods. For a lifecycle hook, write `#[injectable]` here
+  --> tests/ui/rp_x4_trait.rs:22:6
+   |
+22 | impl OnModuleInit for Users {
+   |      ^^^^^^^^^^^^
+
+warning: unused import: `pravel::prelude`
+ --> tests/ui/rp_x4_trait.rs:3:5
+  |
+3 | use pravel::prelude::*;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

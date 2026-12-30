@@ -1,0 +1,51 @@
+error[E0277]: `user::Entity` has no column for soft delete
+  --> tests/ui/rp_x10_no_delete_date.rs:17:14
+   |
+17 | #[repository(User, MainDb, soft_delete)]
+   |              ^^^^ this entity does not implement `SoftDelete`
+   |
+help: the trait `SoftDelete` is not implemented for `user::Entity`
+  --> tests/ui/rp_x10_no_delete_date.rs:6:1
+   |
+ 6 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^
+   = note: mark a field with `#[delete_date]`, or write `impl SoftDelete for user::Entity { const DELETED_AT: Column = Column::DeletedAt; }`, or use `Repository`
+note: required by a bound in `pravel_orm::soft_delete::<impl pravel_orm::Database<O>>::soft_delete_repository`
+  --> $WORKSPACE/src/soft_delete.rs
+   |
+   | impl<O: 'static> Database<O> {
+...
+   |     pub fn soft_delete_repository<Target: EntityTarget<Entity: SoftDelete>>(
+   |                                                                ^^^^^^^^^^ required by this bound in `pravel_orm::soft_delete::<impl Database<O>>::soft_delete_repository`
+   = note: this error originates in the derive macro `sea_orm::DeriveEntityModel` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `user::Entity` has no column for soft delete
+  --> tests/ui/rp_x10_no_delete_date.rs:17:1
+   |
+17 | #[repository(User, MainDb, soft_delete)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this entity does not implement `SoftDelete`
+   |
+help: the trait `SoftDelete` is not implemented for `user::Entity`
+  --> tests/ui/rp_x10_no_delete_date.rs:6:1
+   |
+ 6 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^
+   = note: mark a field with `#[delete_date]`, or write `impl SoftDelete for user::Entity { const DELETED_AT: Column = Column::DeletedAt; }`, or use `Repository`
+help: the trait `RowScope<E>` is conditionally implemented for `LiveRows`
+  --> $WORKSPACE/src/soft_delete.rs
+   |
+   | impl<E: SoftDelete> RowScope<E> for LiveRows {
+   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         unsatisfied requirement introduced here: `user::Entity: SoftDelete`
+   = note: required for `LiveRows` to implement `RowScope<user::Entity>`
+note: required by a bound in `Repository::<Target, O, DatabaseConnection, S>::with_transaction`
+  --> $WORKSPACE/src/repository.rs
+   |
+   | impl<Target, E, O, S> Repository<Target, O, DatabaseConnection, S>
+...
+   |     S: RowScope<E>,
+   |        ^^^^^^^^^^^ required by this bound in `Repository::<Target, O, DatabaseConnection, S>::with_transaction`
+...
+   |     pub fn with_transaction<'t>(
+   = note: this error originates in the attribute macro `repository` which comes from the expansion of the derive macro `sea_orm::DeriveEntityModel` (in Nightly builds, run with -Z macro-backtrace for more info)

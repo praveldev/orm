@@ -1,0 +1,42 @@
+error: `#[repository]` declares the class here, so write its plain name: `impl UsersRepository`
+  --> tests/ui/rp_x5_name.rs:18:6
+   |
+18 | impl crate::Paths {}
+   |      ^^^^^^^^^^^^
+
+error: `#[repository]` declares the class here, so write its plain name: `impl UsersRepository`
+  --> tests/ui/rp_x5_name.rs:22:6
+   |
+22 | impl Arguments<User> {}
+   |      ^^^^^^^^^^^^^^^
+
+error: `#[repository]` declares the class here, so write its plain name: `impl UsersRepository`
+  --> tests/ui/rp_x5_name.rs:26:5
+   |
+26 | impl<T> Generic
+   |     ^^^
+
+error: `#[repository]` declares the class here, so write its plain name: `impl UsersRepository`
+  --> tests/ui/rp_x5_name.rs:27:1
+   |
+27 | / where
+28 | |     T: Clone,
+   | |_____________^
+
+error: `#[repository]` declares the class here, so write its plain name: `impl UsersRepository`
+  --> tests/ui/rp_x5_name.rs:34:6
+   |
+34 | impl Self {}
+   |      ^^^^
+
+error: `#[repository]` declares the class here, so write its plain name: `impl UsersRepository`
+  --> tests/ui/rp_x5_name.rs:38:6
+   |
+38 | impl crate {}
+   |      ^^^^^
+
+error: `#[repository]` declares the class here, so write its plain name: `impl UsersRepository`
+  --> tests/ui/rp_x5_name.rs:42:6
+   |
+42 | impl &'static str {}
+   |      ^^^^^^^^^^^^

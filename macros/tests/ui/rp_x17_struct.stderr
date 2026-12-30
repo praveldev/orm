@@ -1,0 +1,10 @@
+error[E0428]: the name `Users` is defined multiple times
+  --> tests/ui/rp_x17_struct.rs:21:6
+   |
+17 | pub struct Users;
+   | ----------------- previous definition of the type `Users` here
+...
+21 | impl Users {}
+   |      ^^^^^ `Users` redefined here
+   |
+   = note: `Users` must be defined only once in the type namespace of this module

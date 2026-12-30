@@ -1,0 +1,11 @@
+error: the marker of the database is missing: `#[repository(User, MainDb)]`
+  --> tests/ui/rp_x2_no_database.rs:17:14
+   |
+17 | #[repository(User)]
+   |              ^^^^
+
+error: the marker of the database is missing: `#[repository(User, MainDb)]`
+  --> tests/ui/rp_x2_no_database.rs:21:20
+   |
+21 | #[repository(User, soft_delete)]
+   |                    ^^^^^^^^^^^

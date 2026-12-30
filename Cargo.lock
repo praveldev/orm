@@ -1763,6 +1763,7 @@ version = "0.1.0"
 dependencies = [
  "pravel",
  "pravel-orm",
+ "pravel-testing",
  "proc-macro2",
  "quote",
  "serde",

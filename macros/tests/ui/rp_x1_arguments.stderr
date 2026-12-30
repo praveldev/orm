@@ -1,0 +1,31 @@
+error: `#[repository]` takes the row, the marker of the database and `soft_delete`: `#[repository(User, MainDb, soft_delete)]`
+  --> tests/ui/rp_x1_arguments.rs:28:1
+   |
+28 | #[repository]
+   | ^^^^^^^^^^^^^
+   |
+   = note: this error originates in the attribute macro `repository` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `#[repository]` takes the row, the marker of the database and `soft_delete`: `#[repository(User, MainDb, soft_delete)]`
+  --> tests/ui/rp_x1_arguments.rs:37:28
+   |
+37 | #[repository(User, MainDb, deleted)]
+   |                            ^^^^^^^
+
+error: `#[repository]` takes the row, the marker of the database and `soft_delete`: `#[repository(User, MainDb, soft_delete)]`
+  --> tests/ui/rp_x1_arguments.rs:41:41
+   |
+41 | #[repository(User, MainDb, soft_delete, soft_delete)]
+   |                                         ^^^^^^^^^^^
+
+error: `#[repository]` takes the row, the marker of the database and `soft_delete`: `#[repository(User, MainDb, soft_delete)]`
+  --> tests/ui/rp_x1_arguments.rs:45:14
+   |
+45 | #[repository(soft_delete, User, MainDb)]
+   |              ^^^^^^^^^^^
+
+error: `#[repository]` takes the row, the marker of the database and `soft_delete`: `#[repository(User, MainDb, soft_delete)]`
+  --> tests/ui/rp_x1_arguments.rs:49:21
+   |
+49 | #[repository(entity = User, MainDb)]
+   |                     ^

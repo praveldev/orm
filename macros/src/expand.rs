@@ -23,7 +23,7 @@ pub fn expand(arguments: TokenStream, item: TokenStream) -> TokenStream {
         Ok(Item::Struct(row)) => row,
         other => {
             match other {
-                Ok(other) => errors.push(name_of(&other), parse::PLACE),
+                Ok(other) => errors.push(names::name_of(&other), parse::PLACE),
                 Err(error) => errors.add(error),
             }
             return quote!(#errors #item);
@@ -41,20 +41,6 @@ pub fn expand(arguments: TokenStream, item: TokenStream) -> TokenStream {
         field.attrs.retain(is_plain);
     }
     quote!(#errors #[derive(Clone, Debug, PartialEq)] #plain)
-}
-
-/// Returns the name of an item, or the item when it has none.
-fn name_of(item: &Item) -> TokenStream {
-    match item {
-        Item::Const(item) => item.ident.to_token_stream(),
-        Item::Enum(item) => item.ident.to_token_stream(),
-        Item::Fn(item) => item.sig.ident.to_token_stream(),
-        Item::Mod(item) => item.ident.to_token_stream(),
-        Item::Trait(item) => item.ident.to_token_stream(),
-        Item::Type(item) => item.ident.to_token_stream(),
-        Item::Union(item) => item.ident.to_token_stream(),
-        item => item.to_token_stream(),
-    }
 }
 
 /// Tells whether an attribute has a meaning without the macro, or is one that nobody knows.

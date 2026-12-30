@@ -33,7 +33,8 @@ pub(crate) fn no_row<E: EntityTrait>() -> DbErr {
 /// The rows of one entity (`Repository<User>`). List it in `providers`: `providers = [Repository<User, MainDb>]`.
 /// `Target` is an [`EntityTarget`]: the SeaORM `Entity` of the table, usually imported as `User`, or a row type that
 /// implements the trait. `O` is the marker of its database.
-/// `C` is where it sends its queries; it is only ever written by [`Repository::with_transaction`].
+/// `C` is where it sends its queries: the database, or the transaction of [`Repository::with_transaction`]. Code names it
+/// only in a class of its own, which [`macro@crate::repository`] writes.
 ///
 /// It holds a clone of the connection and no state: the same repository in two modules is two instances over one
 /// pool.

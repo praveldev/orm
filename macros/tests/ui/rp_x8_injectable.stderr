@@ -1,0 +1,23 @@
+error: `#[repository]` already makes the class injectable. Remove `#[injectable]`
+  --> tests/ui/rp_x8_injectable.rs:19:1
+   |
+19 | #[injectable]
+   | ^^^^^^^^^^^^^
+
+error: `#[repository]` already makes the class injectable. Remove `#[controller]`
+  --> tests/ui/rp_x8_injectable.rs:24:1
+   |
+24 | #[controller("notes")]
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+error: cannot find attribute `misspelt` in this scope
+  --> tests/ui/rp_x8_injectable.rs:29:3
+   |
+29 | #[misspelt]
+   |   ^^^^^^^^
+
+error: cannot find attribute `misspelt_too` in this scope
+  --> tests/ui/rp_x8_injectable.rs:32:7
+   |
+32 |     #[misspelt_too]
+   |       ^^^^^^^^^^^^

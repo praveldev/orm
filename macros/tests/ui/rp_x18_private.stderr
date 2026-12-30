@@ -1,0 +1,21 @@
+error[E0446]: restricted type `user::Model` in public interface
+  --> tests/ui/rp_x18_private.rs:18:5
+   |
+ 8 |     #[entity("users")]
+   |     ------------------ `user::Model` declared as restricted
+...
+18 |     #[repository(User, MainDb)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't leak restricted type
+   |
+   = note: this error originates in the attribute macro `repository` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0446]: private type `MainDb` in public interface
+  --> tests/ui/rp_x18_private.rs:18:5
+   |
+15 |     struct MainDb;
+   |     ------------- `MainDb` declared as private
+...
+18 |     #[repository(User, MainDb)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ can't leak private type
+   |
+   = note: this error originates in the attribute macro `repository` (in Nightly builds, run with -Z macro-backtrace for more info)

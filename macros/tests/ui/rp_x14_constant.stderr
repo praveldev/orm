@@ -1,0 +1,41 @@
+error[E0283]: type annotations needed
+  --> tests/ui/rp_x14_constant.rs:25:13
+   |
+25 |     let _ = Users::PAGE;
+   |             ^^^^^^^^^^^ cannot infer type of the type parameter `__PravelConnection` declared on the struct `Users`
+   |
+   = note: the type must implement `ConnectionTrait`
+help: the following types implement trait `ConnectionTrait`
+  --> $CARGO/sea-orm-$VERSION/src/database/db_connection.rs
+   |
+   | impl ConnectionTrait for DatabaseConnection {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DatabaseConnection`
+   |
+  ::: $CARGO/sea-orm-$VERSION/src/database/executor.rs
+   |
+   | impl ConnectionTrait for DatabaseExecutor<'_> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DatabaseExecutor<'_>`
+   |
+  ::: $CARGO/sea-orm-$VERSION/src/database/transaction.rs
+   |
+   | impl ConnectionTrait for DatabaseTransaction {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `DatabaseTransaction`
+   = note: associated constants cannot be accessed directly on a `trait`, they can only be accessed through a specific `impl`
+note: required by a bound in `Users::<__PravelConnection>::PAGE`
+  --> tests/ui/rp_x14_constant.rs:17:1
+   |
+17 | #[repository(User, MainDb)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Users::<__PravelConnection>::PAGE`
+18 | impl Users {
+19 |     /// The size of a page.
+20 |     pub const PAGE: u64 = 20;
+   = note: this error originates in the attribute macro `repository` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider specifying a concrete type for the type parameter `__PravelConnection`
+   |
+25 |     let _ = Users::</* Type */>::PAGE;
+   |                  ++++++++++++++
+help: use the fully qualified path to an implementation
+   |
+25 -     let _ = Users::PAGE;
+25 +     let _ = <Type as ConnectionTrait>::PAGE;
+   |

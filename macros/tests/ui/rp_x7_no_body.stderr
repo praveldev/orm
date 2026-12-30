@@ -1,0 +1,16 @@
+error: a method of a repository has a body: no query is derived from its name
+  --> tests/ui/rp_x7_no_body.rs:20:18
+   |
+20 |     pub async fn find_by_active(active: bool) -> pravel::Result<Vec<User>>;
+   |                  ^^^^^^^^^^^^^^
+
+error[E0599]: no method named `fnd` found for reference `&Users<__PravelConnection>` in the current scope
+  --> tests/ui/rp_x7_no_body.rs:24:14
+   |
+24 |         self.fnd().await
+   |              ^^^
+   |
+help: there is a method `find` with a similar name
+   |
+24 |         self.find().await
+   |               +

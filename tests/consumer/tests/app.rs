@@ -123,11 +123,21 @@ impl BlogService {
     }
 }
 
+/// The posts, next to the alias `Repository` of this file.
+#[repository(Post, MainDb)]
+impl PostsRepository {
+    /// Returns the posts that readers see. Fails when the database does.
+    pub async fn published() -> Result<Vec<post::Model>> {
+        self.find_by(post::Column::Status.eq(Status::Published))
+            .await
+    }
+}
+
 /// The module of the blog.
 #[module(
     imports = [DatabaseModule],
-    providers = [BlogService, Repository<User>, Repository<Post>, Repository<Tag>],
-    exports = [BlogService],
+    providers = [BlogService, PostsRepository, Repository<User>, Repository<Post>, Repository<Tag>],
+    exports = [BlogService, PostsRepository],
 )]
 pub struct BlogModule;
 
@@ -194,5 +204,32 @@ async fn an_entity_needs_no_sea_orm_of_its_own() -> Result<()> {
         std::slice::from_ref(&label)
     );
     assert_eq!(label.find_related(Post).one(connection).await?, Some(post));
+    Ok(())
+}
+
+/// RP13: `#[repository]` works through `pravel-orm` alone, over an entity by hand and inside a transaction.
+#[tokio::test]
+async fn a_repository_needs_no_sea_orm_of_its_own() -> Result<()> {
+    let app = Factory::create_application_context::<BlogModule>().await?;
+    let blog = app.get::<BlogService>();
+    let posts = app.get::<PostsRepository>();
+    let ada = blog.register("Ada").await?;
+    let post = blog.write(&ada, "First").await?;
+    assert_eq!(posts.published().await?, []);
+
+    let change = post::ActiveModel {
+        status: Set(Status::Published),
+        ..Default::default()
+    };
+    let published = blog
+        .db
+        .transaction(async |tx| {
+            let posts = posts.with_transaction(tx);
+            posts.update_by_id(post.id, change).await?;
+            posts.published().await
+        })
+        .await?;
+    assert_eq!(published, posts.published().await?);
+    assert_eq!(published.len(), 1);
     Ok(())
 }

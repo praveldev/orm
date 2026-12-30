@@ -374,6 +374,7 @@ The reason: the compiler finds a renamed column in 1 and 2, the values are alway
 | `delete(id)`, `delete(criteria)` | `delete_by_id_or_fail(id)` (404 without a row), `delete_by_id(id)` (whether there was one), `delete_by(filter)` |
 | `softDelete`, `restore`, `withDeleted` | those of [`SoftDeleteRepository`](#soft-delete) |
 | `lock: { mode: 'pessimistic_write' }` | `find_one_by_with_lock(filter, LockMode::..)`, in a transaction |
+| `Repository.extend({ .. })`, `@EntityRepository` | [`#[repository]`](#a-repository-of-your-own) |
 
 This example uses no modules, and has no line of SQL:
 
@@ -530,6 +531,286 @@ async fn main() -> pravel::Result<()> {
 - The row is that of the `id` argument; a key inside the changes is ignored.
 - Changes that are all `None` send no `UPDATE`, run no hook and return the row as it is.
 - Without the row, `update_by_id` and the `_or_fail` methods fail with `DbErr::RecordNotFound`, ``no row of `users` matches``, which `OrmExceptionFilter` answers with 404. A unique violation is 409.
+
+## A repository of your own
+
+**Not in 0.1.0:** `#[repository]` comes with the next release.
+
+**Start with `Repository<User, MainDb>` in a service.** It is enough while each query is used in one place. Declare a class with `#[repository]` when:
+
+- two services need the same query, or
+- a query is long enough to need a name.
+
+Business rules, other providers and transactions stay in services. To hide deleted rows, [`SoftDeleteRepository<Note, MainDb>`](#soft-delete) in a service is enough.
+
+**The class is no filter for every read.** All other methods of `Repository` can still be called on it: with a `find()` of your own that returns the rows of one tenant, `find_by`, `count`, `find_one_by_id` and the writes still reach the rows of the others.
+
+NestJS:
+
+```ts
+export const UsersRepository = dataSource.getRepository(User).extend({
+  findActive() { return this.find({ where: { active: true }, order: { name: 'ASC' } }); },
+});
+// In a transaction:
+manager.withRepository(UsersRepository).findActive();
+```
+
+pravel, in `users_repository.rs` beside `user_entity.rs`:
+
+```rust
+use pravel::prelude::*;
+use pravel_orm::prelude::*;
+use pravel_orm::sea_orm::QuerySelect;
+use pravel_orm::{Database, FindOptions, OrmModule, OrmOptions};
+
+/// One user.
+#[entity("users")]
+pub struct User {
+    #[primary_key]
+    pub id: i64,
+    pub name: String,
+    pub active: bool,
+}
+
+/// A note of a user.
+#[entity("notes")]
+pub struct Note {
+    #[primary_key]
+    pub id: i64,
+    #[belongs_to(User)]
+    pub user_id: i64,
+}
+
+/// The users.
+#[repository(User, MainDb)]
+impl UsersRepository {
+    /// Returns the active users, by name.
+    pub async fn find_active() -> Result<Vec<User>> {
+        let options = FindOptions::new().filter(user::Column::Active.eq(true)).order_by_asc(user::Column::Name);
+        self.find_with(options).await
+    }
+
+    /// Returns each name with the number of notes. A join with a group is a query of SeaORM.
+    pub async fn note_counts() -> Result<Vec<(String, i64)>> {
+        let query = User::find()
+            .select_only()
+            .column(user::Column::Name)
+            .column_as(note::Column::Id.count(), "notes")
+            .left_join(Note)
+            .group_by(user::Column::Id);
+        Ok(query.into_tuple().all(self.connection()).await?)
+    }
+}
+
+/// Keeps the users.
+#[injectable]
+impl UsersService {
+    fn constructor(users: UsersRepository, db: Database<MainDb>);
+
+    /// Stores a user, and returns the active ones. Both in one transaction.
+    pub async fn register(name: &str) -> Result<Vec<User>> {
+        let row = user::ActiveModel { name: Set(name.to_owned()), active: Set(true), ..Default::default() };
+        self.db
+            .transaction(async |tx| {
+                let users = self.users.with_transaction(tx);
+                users.insert(row).await?;
+                users.find_active().await
+            })
+            .await
+    }
+}
+
+/// Lists the class. `Repository<User, MainDb>` is not needed beside it.
+#[module(
+    imports = [OrmModule<MainDb>],
+    providers = [UsersRepository, UsersService],
+    exports = [UsersRepository, UsersService],
+)]
+pub struct UsersModule;
+
+/// Names the database.
+pub struct MainDb;
+
+impl ModuleOptions for MainDb {
+    type Options = OrmOptions;
+    type Imports = ();
+
+    /// Returns a database in memory with the tables.
+    async fn create((): ()) -> Result<OrmOptions> {
+        Ok(OrmOptions::new("sqlite::memory:").synchronize(|schema| schema.register(User).register(Note)))
+    }
+}
+
+/// Stores a user, and reads with a method of the class and one of `Repository`.
+#[pravel::main]
+async fn main() -> Result<()> {
+    let app = Factory::create_application_context::<UsersModule>().await?;
+    assert_eq!(app.get::<UsersService>().register("Ada").await?.len(), 1);
+    let users = app.get::<UsersRepository>();
+    assert_eq!(users.note_counts().await?, [("Ada".to_owned(), 0)]);
+    assert_eq!(users.count().await?, 1);
+    Ok(())
+}
+```
+
+| Written | Is |
+|---|---|
+| `#[repository(User, MainDb)]` | the row and the marker of the database. Both are `pub`, like the class. For a table [by hand](#an-entity-by-hand) it is the entity, `user::Entity`, and not `user::Model` |
+| `#[repository(Note, MainDb, soft_delete)]` | the class is over `SoftDeleteRepository`. Only when you need a class for another reason |
+| `pub async fn find_active() -> ..` | a method: `&self` is added when the body uses `self` |
+| `users.find()`, `users.insert(..)` | every method of `Repository` can be called on the class |
+| `users.with_transaction(tx)` | the same class in the transaction: your methods, and those they call, run there |
+| `User::find()..all(self.connection())` | a query of SeaORM, in the transaction when there is one |
+| `UsersRepository::from(db.repository())` | the class without a module. With `soft_delete`: `from(db.soft_delete_repository())` |
+| `<UsersRepository>::PAGE` | a constant or a function without `self`, outside the block. Without the brackets it is E0283, "type annotations needed". Inside the block: `Self::PAGE` |
+
+What to know:
+
+- **In a transaction, call `with_transaction(tx)` on every repository**, this one too. Without it a method uses another connection, and its writes are not rolled back.
+- **No `constructor` and no `new`:** another dependency would stay outside the transaction. Take it and this repository in a service.
+- **A method with the name of one of `Repository` wins**, also in a transaction. This holds for the methods in the `#[repository]` block only. In it, call the hidden one with `(**self).find()`: `self.find()` is the method itself. In an `async fn` that is E0733; **a function that is not `async` compiles and never ends**. The methods of `Repository` never call yours. Make it `pub`: from a place that cannot see a private one, the call silently reaches the one of `Repository`. The name `with_transaction` is taken (E0592).
+- `with_deleted()` returns a plain `Repository`, without your methods.
+- `find_one_by_with_lock` exists only in a transaction and `with_deleted` only for a known connection, so neither compiles in the block (E0599). Give them ordinary blocks, as below. **A method of such a block needs a name that `Repository` does not have:** the block is for one connection only, so on the other, and inside the `#[repository]` block, the call silently reaches the one of `Repository`.
+- **With `soft_delete`, the methods hide deleted rows, and queries on `self.connection()` do not:** start those with `Note::find_not_deleted()` in place of `Note::find()`. Updates change deleted rows too, and `delete_by_id`, `delete_by_id_or_fail` and `delete_by` remove rows for good.
+- In a test, override `UsersRepository` or `Database<MainDb>`. Overriding `Repository<User, MainDb>` does not reach the class, which takes the database itself.
+- Lifecycle hooks and `#[cron]` go in blocks of their own: `#[injectable] impl OnModuleInit for UsersRepository { .. }` and `#[injectable] impl UsersRepository { .. }`.
+- List and inject one of `UsersRepository` and `Repository<User, MainDb>` for a table, so that its queries are in one place. Both together work.
+
+```rust
+use pravel_orm::prelude::*;
+use pravel_orm::sea_orm::DatabaseExecutor;
+use pravel_orm::{Database, FindOptions, LockMode, OrmOptions};
+
+/// One note.
+#[entity("notes")]
+pub struct Note {
+    #[primary_key]
+    pub id: i64,
+    pub text: String,
+    #[delete_date]
+    pub deleted_at: Option<ChronoDateTimeUtc>,
+}
+
+/// Names the database.
+pub struct MainDb;
+
+/// The notes, without the deleted ones.
+#[repository(Note, MainDb, soft_delete)]
+impl NotesRepository {
+    /// Hides `find` of `Repository`, and calls another method of it with `(**self)`: sorts the notes by their texts.
+    pub async fn find() -> pravel::Result<Vec<Note>> {
+        (**self).find_with(FindOptions::new().order_by_asc(note::Column::Text)).await
+    }
+
+    /// Returns the texts. A query on the connection has to leave out the deleted notes itself.
+    pub async fn texts() -> pravel::Result<Vec<String>> {
+        let notes = Note::find_not_deleted().all(self.connection()).await?;
+        Ok(notes.into_iter().map(|note| note.text).collect())
+    }
+}
+
+/// What exists in a transaction only. An ordinary block, so write `&self`.
+impl NotesRepository<DatabaseExecutor<'_>> {
+    /// Returns a note that nobody else can change until the transaction ends.
+    pub async fn find_locked(&self, id: i64) -> pravel::Result<Option<Note>> {
+        self.find_one_by_with_lock(note::Column::Id.eq(id), LockMode::PessimisticWrite).await
+    }
+}
+
+/// What exists outside a transaction only.
+impl NotesRepository {
+    /// Returns how many notes there are, the deleted ones included.
+    pub async fn count_all(&self) -> pravel::Result<u64> {
+        self.with_deleted().count().await
+    }
+}
+
+/// Makes the class without a module, as a test does.
+#[pravel::main]
+async fn main() -> pravel::Result<()> {
+    let options = OrmOptions::new("sqlite::memory:").synchronize(|schema| schema.register(Note));
+    let db = Database::<MainDb>::connect(&options).await?;
+    let notes = NotesRepository::from(db.soft_delete_repository());
+
+    let note = notes.insert(note::ActiveModel { text: Set("Buy milk".to_owned()), ..Default::default() }).await?;
+    let found = db.transaction(async |tx| notes.with_transaction(tx).find_locked(note.id).await).await?;
+    assert_eq!(found, Some(note.clone()));
+    notes.soft_delete_by_id_or_fail(note.id).await?;
+    assert!(notes.find().await?.is_empty() && notes.texts().await?.is_empty());
+    assert_eq!(notes.count_all().await?, 1);
+    Ok(())
+}
+```
+
+### The class by hand
+
+`#[repository]` writes nothing that you could not. By hand you can also give it another visibility or more fields:
+
+```rust
+use std::ops::Deref;
+
+use pravel::{Injectable, prelude::*};
+use pravel_orm::prelude::*;
+use pravel_orm::sea_orm::{DatabaseConnection, DatabaseExecutor};
+use pravel_orm::{Database, Repository, Transaction};
+
+/// One user.
+#[entity("users")]
+pub struct User {
+    #[primary_key]
+    pub id: i64,
+    pub active: bool,
+}
+
+/// Names the database.
+pub struct MainDb;
+
+/// The users. `C` is where the queries go: the database, or a transaction.
+pub struct UsersRepository<C = DatabaseConnection> {
+    inner: Repository<User, MainDb, C>,
+}
+
+impl<C> Deref for UsersRepository<C> {
+    type Target = Repository<User, MainDb, C>;
+
+    /// Returns the repository with the methods that every table has.
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl<C> From<Repository<User, MainDb, C>> for UsersRepository<C> {
+    /// Adds the methods of this class to a repository.
+    fn from(inner: Repository<User, MainDb, C>) -> Self {
+        Self { inner }
+    }
+}
+
+impl Injectable for UsersRepository {
+    type Dependencies = (Arc<Database<MainDb>>,);
+
+    /// Takes the connection of the database. Never fails.
+    async fn inject((database,): Self::Dependencies) -> Result<Self> {
+        Ok(Self::from(database.repository()))
+    }
+}
+
+impl UsersRepository {
+    /// Returns this repository inside `tx`.
+    pub fn with_transaction<'t>(&self, tx: &'t Transaction<MainDb>) -> UsersRepository<DatabaseExecutor<'t>> {
+        UsersRepository::from(self.inner.with_transaction(tx))
+    }
+}
+
+impl<C: ConnectionTrait> UsersRepository<C> {
+    /// Returns the active users.
+    pub async fn find_active(&self) -> Result<Vec<User>> {
+        self.find_by(user::Column::Active.eq(true)).await
+    }
+}
+
+fn main() {}
+```
 
 ## Soft delete
 

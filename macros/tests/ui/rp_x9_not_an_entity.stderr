@@ -1,0 +1,42 @@
+error[E0277]: the trait bound `Plain: EntityTarget` is not satisfied
+  --> tests/ui/rp_x9_not_an_entity.rs:12:14
+   |
+12 | #[repository(Plain, MainDb)]
+   |              ^^^^^ unsatisfied trait bound
+   |
+help: the trait `EntityTrait` is not implemented for `Plain`
+  --> tests/ui/rp_x9_not_an_entity.rs:9:1
+   |
+ 9 | pub struct Plain;
+   | ^^^^^^^^^^^^^^^^
+   = note: required for `Plain` to implement `EntityTarget`
+note: required by a bound in `pravel_orm::Database::<O>::repository`
+  --> $WORKSPACE/src/database.rs
+   |
+   | impl<O: 'static> Database<O> {
+...
+   |     pub fn repository<Target: EntityTarget>(&self) -> Repository<Target, O> {
+   |                               ^^^^^^^^^^^^ required by this bound in `Database::<O>::repository`
+
+error[E0277]: the trait bound `Plain: EntityTrait` is not satisfied
+  --> tests/ui/rp_x9_not_an_entity.rs:12:1
+   |
+12 | #[repository(Plain, MainDb)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `EntityTrait` is not implemented for `Plain`
+  --> tests/ui/rp_x9_not_an_entity.rs:9:1
+   |
+ 9 | pub struct Plain;
+   | ^^^^^^^^^^^^^^^^
+   = note: required for `Plain` to implement `EntityTarget`
+note: required by a bound in `Repository::<Target, O, DatabaseConnection, S>::with_transaction`
+  --> $WORKSPACE/src/repository.rs
+   |
+   | impl<Target, E, O, S> Repository<Target, O, DatabaseConnection, S>
+   | where
+   |     Target: EntityTarget<Entity = E>,
+   |                          ^^^^^^^^^^ required by this bound in `Repository::<Target, O, DatabaseConnection, S>::with_transaction`
+...
+   |     pub fn with_transaction<'t>(
+   = note: this error originates in the attribute macro `repository` (in Nightly builds, run with -Z macro-backtrace for more info)

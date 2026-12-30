@@ -1,11 +1,17 @@
-//! `#[entity]`: declares a table and the type of its rows, as a syntax shell over the derives of SeaORM.
+//! The attributes of `pravel-orm`: `#[entity]` declares a table and the type of its rows, as a syntax shell over the
+//! derives of SeaORM, and `#[repository]` a repository with methods of your own.
 //!
-//! Use it through `pravel-orm`, which re-exports it. The generated code refers to `::pravel_orm` only.
+//! Use them through `pravel-orm`, which re-exports them. The generated code refers to `::pravel_orm` and, for
+//! `#[repository]`, to `::pravel`.
 
 mod errors;
 mod expand;
 mod names;
 mod parse;
+mod receiver;
+mod repository;
+#[cfg(test)]
+mod repository_tests;
 #[cfg(test)]
 mod tests;
 
@@ -164,4 +170,118 @@ use proc_macro::TokenStream;
 #[proc_macro_attribute]
 pub fn entity(arguments: TokenStream, item: TokenStream) -> TokenStream {
     expand::expand(arguments.into(), item.into()).into()
+}
+
+/// Declares a repository with methods of your own (`Repository.extend`).
+///
+/// `#[repository(User, MainDb)]` takes the row of `#[entity]`, or the `Entity` of a table by hand, and the marker of the
+/// database. With `soft_delete` behind them, the class is over `SoftDeleteRepository`.
+///
+/// Write a class when two services need the same query, or when a query is long enough to need a name. Otherwise
+/// `Repository<User, MainDb>` in a service is enough, and so is `SoftDeleteRepository<Note, MainDb>` to hide deleted rows.
+///
+/// ```
+/// use pravel::{ModuleOptions, prelude::*};
+/// use pravel_orm::{Database, OrmModule, OrmOptions, prelude::*};
+///
+/// #[entity("users")]
+/// pub struct User {
+///     #[primary_key]
+///     pub id: i64,
+///     pub active: bool,
+/// }
+///
+/// /// The users.
+/// #[repository(User, MainDb)]
+/// impl UsersRepository {
+///     /// Returns the users that are active.
+///     pub async fn find_active() -> Result<Vec<User>> {
+///         self.find_by(user::Column::Active.eq(true)).await
+///     }
+/// }
+///
+/// #[injectable]
+/// impl UsersService {
+///     fn constructor(users: UsersRepository, db: Database<MainDb>);
+///
+///     /// Adds an active user, and returns all of them. Both in one transaction.
+///     pub async fn add() -> Result<Vec<User>> {
+///         self.db
+///             .transaction(async |tx| {
+///                 let users = self.users.with_transaction(tx);
+///                 users.insert(user::ActiveModel { active: Set(true), ..Default::default() }).await?;
+///                 users.find_active().await
+///             })
+///             .await
+///     }
+/// }
+///
+/// #[module(
+///     imports = [OrmModule<MainDb>],
+///     providers = [UsersRepository, UsersService],
+///     exports = [UsersService],
+/// )]
+/// pub struct UsersModule;
+///
+/// /// The database.
+/// pub struct MainDb;
+///
+/// impl ModuleOptions for MainDb {
+///     type Options = OrmOptions;
+///     type Imports = ();
+///
+///     async fn create((): ()) -> Result<OrmOptions> {
+///         Ok(OrmOptions::new("sqlite::memory:").synchronize(|schema| schema.register(User)))
+///     }
+/// }
+///
+/// #[pravel::main]
+/// async fn main() -> Result<()> {
+///     let app = Factory::create_application_context::<UsersModule>().await?;
+///     assert_eq!(app.get::<UsersService>().add().await?.len(), 1);
+///     Ok(())
+/// }
+/// ```
+///
+/// - `UsersRepository` is a provider that needs `OrmModule<MainDb>` in the imports of its module, and nothing else.
+///   `Repository<User, MainDb>` need not be listed.
+/// - It has every method of `Repository`, through `Deref`. A method leaves out `&self`, as in `#[injectable]`.
+/// - **`users.with_transaction(tx)` returns the same class in the transaction**: your methods, and those they call, run
+///   there. Without it they use another connection, and are not rolled back.
+/// - Queries of SeaORM go through `self.connection()`, which is the transaction when there is one.
+/// - **It is no filter for every read.** A `find()` of yours that returns the rows of one tenant does not change
+///   `find_by`, `count`, `find_one_by_id` and the others, which can still be called.
+/// - With `soft_delete`, queries on `self.connection()` still see deleted rows: start them with
+///   `Note::find_not_deleted()`. Updates change deleted rows too, and `delete_by_id`, `delete_by_id_or_fail` and
+///   `delete_by` remove rows for good.
+/// - In a test, override `UsersRepository` or `Database<MainDb>`. Overriding `Repository<User, MainDb>` does not reach it.
+///
+/// # Methods with the name of one of `Repository`
+///
+/// In the block of the attribute, yours wins, in a transaction too. In it, `(**self).find()` is the hidden one, and
+/// `self.find()` is itself: E0733 in an `async fn`, while another function compiles and never ends. The methods of `Repository` never call yours: `find_and_count` does not use your `find`. **Write `pub`:** where a
+/// private method cannot be seen, the call silently reaches the one of `Repository`. `with_transaction` is taken.
+///
+/// # What does not belong in it
+///
+/// `constructor` and `new` are errors: another dependency would stay outside the transaction. Take it together with this
+/// repository in a service. A transaction is begun in a service too.
+///
+/// `with_deleted()` returns the plain repository, without your methods. In a block that is generic over the connection it
+/// does not exist, and neither does `find_one_by_with_lock`. Write a second, ordinary block, with `&self`:
+/// `impl UsersRepository<DatabaseExecutor<'_>> { .. }` for the methods of a transaction. Its methods need names that
+/// `Repository` does not have: on the other connection, and in the block of the attribute, a call with an equal name
+/// silently reaches the one of `Repository`.
+///
+/// Outside the block, a constant or a function without `self` is `<UsersRepository>::PAGE`, with the brackets; inside it
+/// is `Self::PAGE`. Lifecycle hooks and `#[cron]` go in blocks of their own with `#[injectable]`.
+///
+/// # What it becomes
+///
+/// `pub struct UsersRepository<C = DatabaseConnection>` around a `Repository<User, MainDb, C>`, with `Deref` to it, `From`
+/// it, `Injectable`, `with_transaction`, and your methods in `impl<C: ConnectionTrait> UsersRepository<C>`. In a test,
+/// `UsersRepository::from(db.repository())` makes one without a module.
+#[proc_macro_attribute]
+pub fn repository(arguments: TokenStream, item: TokenStream) -> TokenStream {
+    repository::expand(arguments.into(), item.into()).into()
 }

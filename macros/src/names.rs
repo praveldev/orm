@@ -2,7 +2,7 @@
 
 use proc_macro2::{Group, Ident, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
-use syn::{Visibility, ext::IdentExt, parse_quote};
+use syn::{Item, Visibility, ext::IdentExt, parse_quote};
 
 /// Returns a name in snake case by the two rules of TypeORM: `ABc` is `a_bc`, and `aC` is `a_c`.
 pub fn snake(name: &str) -> String {
@@ -107,5 +107,20 @@ pub fn deeper_visibility(visibility: &Visibility) -> Visibility {
             parse_quote!(pub(#within #path))
         }
         other => other.clone(),
+    }
+}
+
+/// Returns the name of an item, or the item when it has none.
+pub fn name_of(item: &Item) -> TokenStream {
+    match item {
+        Item::Const(item) => item.ident.to_token_stream(),
+        Item::Enum(item) => item.ident.to_token_stream(),
+        Item::Fn(item) => item.sig.ident.to_token_stream(),
+        Item::Mod(item) => item.ident.to_token_stream(),
+        Item::Struct(item) => item.ident.to_token_stream(),
+        Item::Trait(item) => item.ident.to_token_stream(),
+        Item::Type(item) => item.ident.to_token_stream(),
+        Item::Union(item) => item.ident.to_token_stream(),
+        item => item.to_token_stream(),
     }
 }
