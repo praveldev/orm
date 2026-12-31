@@ -165,45 +165,76 @@ fn row_attributes(attributes: Vec<Attribute>, name: &Ident, entity: &Entity) -> 
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("sea_orm"));
     settings.extend(of_table.iter().filter_map(more_settings));
-    let schema_name = write_schema_name(&others, name);
+    let schema_names = write_schema_names(&others, name);
     output.push(parse_quote!(#[derive(Clone, Debug, PartialEq, sea_orm::DeriveEntityModel)]));
     output.push(parse_quote!(#[sea_orm(#settings)]));
     output.extend(without_known_derives(others.into_iter()));
-    output.extend(schema_name);
+    output.extend(schema_names);
     output
 }
 
-/// Gives the schema of an OpenAPI document the name of the struct, under the condition of `derive(JsonSchema)`.
-/// Otherwise every table is called `Model` there. Nothing is written when the user gives a name.
-fn write_schema_name(attributes: &[Attribute], name: &Ident) -> Option<Attribute> {
+/// Gives the schema of an OpenAPI document the name of the struct, under the condition of the `derive(JsonSchema)` or the
+/// `#[dto]` that writes it. Otherwise every table is called `Model` there. Nothing is written when the user gives a name.
+fn write_schema_names(attributes: &[Attribute], name: &Ident) -> Vec<Attribute> {
     let name = name.unraw().to_string();
-    let mut output = None;
+    // `#[dto]` knows `#[schemars]` only with a feature that is not visible here. It always derives serde, whose name
+    // schemars takes too, and which JSON does not contain.
+    let of_dto = quote!(serde(rename = #name));
+    let of_derive = quote!(schemars(rename = #name));
+    let (mut dto, mut derive) = (false, false);
+    let mut conditional = Vec::new();
     for attribute in attributes {
         let mut metas = vec![attribute.meta.clone()];
         let mut condition = None;
         if attribute.path().is_ident("cfg_attr") {
             let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
-            let mut inside = attribute.parse_args_with(parser).ok()?.into_iter();
+            // One that cannot be read is left to rustc.
+            let Ok(inside) = attribute.parse_args_with(parser) else {
+                continue;
+            };
+            let mut inside = inside.into_iter();
             condition = inside.next();
             metas = inside.collect();
         }
-        for meta in &metas {
-            let path = meta.path();
-            let has = |name| parse::contains(parse::arguments_of(meta), name);
-            if (path.is_ident("schemars") || path.is_ident("serde")) && has("rename") {
-                return None;
+        if metas.iter().any(gives_name) {
+            return Vec::new();
+        }
+        let has_dto = metas.iter().any(|meta| ends_with(meta.path(), "dto"));
+        let has_derive = metas.iter().any(derives_schema);
+        match condition {
+            None => {
+                dto |= has_dto;
+                derive |= has_derive;
             }
-            if path.is_ident("derive") && has("JsonSchema") {
-                output = Some(match &condition {
-                    Some(condition) => {
-                        parse_quote!(#[cfg_attr(#condition, schemars(rename = #name))])
-                    }
-                    None => parse_quote!(#[schemars(rename = #name)]),
-                });
+            Some(condition) if has_dto => {
+                conditional.push(parse_quote!(#[cfg_attr(#condition, #of_dto)]));
             }
+            Some(condition) if has_derive => {
+                conditional.push(parse_quote!(#[cfg_attr(#condition, #of_derive)]));
+            }
+            Some(_) => {}
         }
     }
-    output
+    // A name without a condition is enough for the others.
+    if dto {
+        vec![parse_quote!(#[#of_dto])]
+    } else if derive {
+        vec![parse_quote!(#[#of_derive])]
+    } else {
+        conditional
+    }
+}
+
+/// Tells whether the user names the type for serde or schemars here.
+fn gives_name(meta: &Meta) -> bool {
+    let path = meta.path();
+    (path.is_ident("schemars") || path.is_ident("serde"))
+        && parse::contains(parse::arguments_of(meta), "rename")
+}
+
+/// Tells whether this is a `derive` with `JsonSchema`.
+fn derives_schema(meta: &Meta) -> bool {
+    meta.path().is_ident("derive") && parse::contains(parse::arguments_of(meta), "JsonSchema")
 }
 
 /// Returns the settings of a `#[sea_orm(..)]` with a comma in front, and without one at the end.

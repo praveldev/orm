@@ -284,6 +284,93 @@ fn schemas_have_the_name_of_the_struct() {
     ));
 }
 
+/// Returns the attributes that name the struct `User` in the expansion with `attributes` below `#[entity]`.
+fn names_of(attributes: TokenStream) -> Vec<String> {
+    let output = expand(
+        quote!("users"),
+        quote!(#attributes struct User { #[primary_key] id: i64 }),
+    );
+    let file: syn::File = syn::parse2(output).unwrap();
+    let rows = file.items.into_iter().filter_map(|item| match item {
+        syn::Item::Mod(module) => module.content,
+        _ => None,
+    });
+    let row = rows
+        .flat_map(|(_, items)| items)
+        .find_map(|item| match item {
+            syn::Item::Struct(row) => Some(row),
+            _ => None,
+        });
+    let texts = row.unwrap().attrs.into_iter().map(|one| text(quote!(#one)));
+    texts.filter(|one| one.contains("rename=")).collect()
+}
+
+/// EN5: with `#[dto]` the name is one of serde, which it derives with and without its feature `openapi`.
+#[test]
+fn schemas_of_a_dto_have_the_name_of_the_struct() {
+    let name = text(quote!(#[serde(rename = "User")]));
+    for attributes in [
+        quote!(#[dto]),
+        quote!(#[dto(response)]),
+        quote!(#[dto(request, response)]),
+        quote!(#[pravel_validation::dto(response)]),
+        quote!(#[::pravel_validation::dto]),
+        quote!(#[dto(response)] #[serde(rename_all = "camelCase")]),
+        // One name is enough for both derives, in either order.
+        quote!(#[dto(response)] #[derive(JsonSchema)]),
+        quote!(#[derive(schemars::JsonSchema)] #[dto(response)]),
+        quote!(#[dto(response)] #[cfg_attr(feature = "docs", derive(JsonSchema))]),
+    ] {
+        let label = attributes.to_string();
+        assert_eq!(names_of(attributes), [name.as_str()], "{label}");
+    }
+}
+
+/// EN5: the name has the condition of what writes the schema, and each condition has its own.
+#[test]
+fn names_of_schemas_are_conditional() {
+    let output = names_of(quote! {
+        #[cfg_attr(feature = "api", dto(response), serde(rename_all = "camelCase"))]
+        #[cfg_attr(not(feature = "api"), derive(JsonSchema))]
+    });
+    let expected = [
+        text(quote!(#[cfg_attr(feature = "api", serde(rename = "User"))])),
+        text(quote!(#[cfg_attr(not(feature = "api"), schemars(rename = "User"))])),
+    ];
+    assert_eq!(output, expected);
+    let always = names_of(quote!(#[derive(JsonSchema)] #[cfg_attr(test, dto(response))]));
+    assert_eq!(always, [text(quote!(#[schemars(rename = "User")]))]);
+}
+
+/// EN5: nothing is added to the name that the user gives below `#[dto]`, also under a condition.
+#[test]
+fn a_name_of_the_user_stays() {
+    for own in [
+        quote!(#[serde(rename = "Person")]),
+        quote!(#[schemars(rename = "Person")]),
+        quote!(#[cfg_attr(feature = "docs", schemars(rename = "Person"))]),
+    ] {
+        let expected = [text(own.clone())];
+        assert_eq!(names_of(quote!(#[dto(response)] #own)), expected);
+        assert_eq!(names_of(quote!(#own #[dto(response)])), expected);
+    }
+    assert!(names_of(quote!(#[derive(Serialize)] #[other(dto)])).is_empty());
+}
+
+/// EN5: the name of a raw identifier has no `r#`.
+#[test]
+fn a_raw_name_is_written_without_its_mark() {
+    let output = entity(quote!(
+        #[dto(response)]
+        struct r#type {
+            #[primary_key]
+            id: i64,
+        }
+    ));
+    let name = text(quote!(#[serde(rename = "type")]));
+    assert!(output.contains(&name), "{output}");
+}
+
 /// EN6: the settings of the struct are one attribute, with and without commas at their ends.
 #[test]
 fn settings_are_joined() {
