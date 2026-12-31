@@ -50,5 +50,4 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install cargo-semver-checks --locked
-      # `pravel-orm-macros` is new in 0.2.0: take the exclusion out once that version is on crates.io.
-      - run: cargo semver-checks --workspace --exclude pravel-orm-macros
+      - run: cargo semver-checks --workspace
