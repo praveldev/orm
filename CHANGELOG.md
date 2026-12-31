@@ -2,7 +2,7 @@
 
 `pravel-orm` follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may break code, and its entry says what to write instead.
 
-## Unreleased
+## 0.2.0
 
 - `pravel_orm::cli::Cli` (cargo feature `migrations`): the commands `migration:run`, `migration:revert` and `migration:show` for the databases of an application, as the body of `examples/orm.rs`: `Cli::new().database::<MainDb>().run().await`, then `cargo run --example orm -- migration:show`. Only the options of the database are created: no other module, and neither migrations nor `synchronize` run by themselves. It prints the marker, the kind and the name of the database, never its URL or password; hosts and users are hidden in errors as far as the tool knows them (one that only `map_sqlx_*_opts` sets can appear when connecting fails). For a server it says whether it is on this machine. On SQLite, `show` and `revert` fail for a file that does not exist and create none. `revert` changes nothing when a migration that is earlier in the list ran later than the last one. `--database <marker>` chooses among several and `--json` gives one line of JSON. Exit codes: 0, 1 for a failure and for `migration:show` with a migration that has not run, 2 for wrong arguments.
 - `Database::undo_last_migration` now fails, before it changes anything, when a migration that is earlier in the list ran later than the one it would revert. It reverted the last of the list, which is not the last that ran after a merge of branches.

@@ -11,10 +11,8 @@
 `pravel-orm` is the counterpart of `@nestjs/typeorm`, on [SeaORM](https://www.sea-ql.org/SeaORM/). Every Rust block on this page is a doctest, on SQLite in memory, but the file of the [migration commands](#migration-commands), which needs your application: the documentation of `cli::Cli` has it as one. The crate is also tested with PostgreSQL 17. **It has never been run against MySQL.**
 
 ```toml
-pravel-orm = { version = "0.1.0", features = ["postgres", "tls", "migrations"] }
+pravel-orm = { version = "0.2.0", features = ["postgres", "tls", "migrations"] }
 ```
-
-This is for the next version: the published 0.1.0 does not have the prelude or these features, and there the application also declares `sea-orm = { version = "2", features = ["macros"] }` and imports from `sea_orm`.
 
 No database is on by default: choose `postgres`, `mysql` or `sqlite`, and `tls` for encrypted connections. The other features are those of SeaORM for column types, `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal` and `with-bigdecimal`, and `mock` for `MockDatabase` in tests; none is on by default. A column type implements serde only with `with-json` too. **For a database on another machine, write `?sslmode=verify-full`** in the URL of PostgreSQL (`ssl-mode=verify_identity` for MySQL): without it the driver may connect without checking who answers.
 
@@ -118,7 +116,7 @@ async fn main() -> Result<(), AppError> {
 
 ## Entities
 
-**Not in 0.1.0:** `#[entity]` comes with the next release. [By hand](#an-entity-by-hand) an entity can be written in both.
+An entity can also be written [by hand](#an-entity-by-hand).
 
 `#[entity]` declares a table and the type of its rows. Copy this:
 
@@ -355,8 +353,6 @@ impl Related<tag::Entity> for note::Entity {
 
 The reason: the compiler finds a renamed column in 1 and 2, the values are always parameters, and the same code runs on each database. Plain SQL has none of this.
 
-**Not in 0.1.0:** it has `find`, `find_by`, `find_one_by`, `find_one_by_id`, `count`, `count_by`, `insert`, `update`, `delete_by_id` and `delete_by`. The other methods come with the next release.
-
 | TypeORM | Method of the repository |
 |---|---|
 | `find()`, `findBy`, `findOneBy` | `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(id)` |
@@ -533,8 +529,6 @@ async fn main() -> pravel::Result<()> {
 - Without the row, `update_by_id` and the `_or_fail` methods fail with `DbErr::RecordNotFound`, ``no row of `users` matches``, which `OrmExceptionFilter` answers with 404. A unique violation is 409.
 
 ## A repository of your own
-
-**Not in 0.1.0:** `#[repository]` comes with the next release.
 
 **Start with `Repository<User, MainDb>` in a service.** It is enough while each query is used in one place. Declare a class with `#[repository]` when:
 
@@ -814,8 +808,6 @@ fn main() {}
 
 ## Soft delete
 
-**Not in 0.1.0:** soft delete comes with the next release.
-
 A soft delete marks a row with the time instead of removing it. The entity needs a time that can be `NULL`, marked with `#[delete_date]`. The time type needs the feature `with-chrono`.
 
 NestJS:
@@ -889,8 +881,6 @@ What to know:
 - Rows that refer to the deleted one stay as they are; nothing cascades. `on_delete = Cascade` acts when a row is removed for good, and then removes the rows that refer to it for good too.
 
 ## Plain SQL
-
-**Not in 0.1.0:** plain SQL comes with the next release.
 
 **This is the last resort.** Use it only when neither the repository nor a query of SeaORM can express the statement, such as a recursive query, a window function or a feature of one database. It is not for `INSERT`, `UPDATE`, `ON CONFLICT`, sums, joins or `EXISTS`: [there are functions for them](#reading-and-writing-rows). Tables come from [migrations](#creating-and-changing-tables).
 
@@ -989,8 +979,6 @@ Traps:
 
 ## Creating and changing tables
 
-**Not in 0.1.0:** the features `migrations` and `synchronize` come with the next release. 0.1.0 has `migrations_run` only.
-
 Nothing changes the tables unless the options ask for it:
 
 | `TypeOrmModule.forRoot` | `OrmOptions` | Use it for |
@@ -1078,7 +1066,7 @@ async fn main() -> pravel::Result<()> {
 
 ### Migration commands
 
-**Not in 0.1.0:** they come with the next release, with the feature `migrations`.
+They need the feature `migrations`.
 
 NestJS gives its command line a `DataSource`. pravel has the tool in your application, `examples/orm.rs`:
 
@@ -1100,7 +1088,7 @@ cargo run --example orm -- migration:run      # runs those that have not
 cargo run --example orm -- migration:revert   # takes back the last one
 ```
 
-With the next release of the pravel CLI, `pravel migration:run`, `migration:revert`, `migration:show`, `pravel schema:*` and `pravel query` run these for you, `pravel migration:create <name>` writes an empty migration, and `pravel migration:generate <name>` writes one from the entities.
+The pravel CLI runs these for you with `pravel migration:run`, `migration:revert`, `migration:show`, `pravel schema:*` and `pravel query`, `pravel migration:create <name>` writes an empty migration, and `pravel migration:generate <name>` writes one from the entities.
 
 - **Name the migrations in the options.** `.migrations::<Migrator>()` also runs them at the start of the application; `.migrator::<Migrator>()` only names them, for this tool. The last of the two calls names them.
 - **Only the options are created**, with the modules in their `Imports`. No controller or port starts, and neither the migrations nor `synchronize` of the chosen database run by themselves. An `OrmModule` among the `Imports` connects and runs what its own options run.
@@ -1133,7 +1121,7 @@ On SQLite and MySQL nothing keeps two runs apart: run one at a time, or each may
 
 ### Looking at data
 
-**Not in 0.1.0:** it comes with the next release. The same tool runs one statement with the options of the application and prints the rows, as `typeorm query` does:
+The same tool runs one statement with the options of the application and prints the rows, as `typeorm query` does:
 
 ```bash
 cargo run --example orm -- query "SELECT id, name FROM products WHERE price > 100"
@@ -1195,7 +1183,7 @@ async fn main() -> pravel::Result<()> {
 
 ### Comparing the entities with the tables
 
-**Not in 0.1.0:** these come with the next release, with the feature `migrations` and the tool of [Migration commands](#migration-commands). List the entities of a database in its options; nothing changes at the start:
+These need the feature `migrations` and the tool of [Migration commands](#migration-commands). List the entities of a database in its options; nothing changes at the start:
 
 ```rust,ignore
 OrmOptions::new(url)

@@ -4,18 +4,18 @@ resolver = "3"
 members = ["macros", "tests/consumer"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/praveldev/orm"
 
 [workspace.dependencies]
-pravel = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
-pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.1.0" }
-pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.1.0" }
+pravel = { git = "https://github.com/praveldev/pravel", version = "=0.2.0" }
+pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.2.0" }
+pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.2.0" }
 pravel-orm = { path = "." }
-pravel-orm-macros = { path = "macros", version = "=0.1.0" }
+pravel-orm-macros = { path = "macros", version = "=0.2.0" }
 proc-macro2 = "1"
 quote = "1"
 # The database layer of `pravel-orm`; its types are part of that crate's API. Databases, TLS and types of columns are

@@ -694,7 +694,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1662,8 +1662,8 @@ dependencies = [
 
 [[package]]
 name = "pravel"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/pravel#871a907f34e461b3c1d8e98d2bd4907d3874a21b"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/pravel#9a7cb97f30977e90a973839515d212fa9d3b4765"
 dependencies = [
  "pravel-common",
  "pravel-core",
@@ -1674,8 +1674,8 @@ dependencies = [
 
 [[package]]
 name = "pravel-common"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/pravel#871a907f34e461b3c1d8e98d2bd4907d3874a21b"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/pravel#9a7cb97f30977e90a973839515d212fa9d3b4765"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1691,8 +1691,8 @@ dependencies = [
 
 [[package]]
 name = "pravel-core"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/pravel#871a907f34e461b3c1d8e98d2bd4907d3874a21b"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/pravel#9a7cb97f30977e90a973839515d212fa9d3b4765"
 dependencies = [
  "http",
  "pravel-common",
@@ -1704,8 +1704,8 @@ dependencies = [
 
 [[package]]
 name = "pravel-macros"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/pravel#871a907f34e461b3c1d8e98d2bd4907d3874a21b"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/pravel#9a7cb97f30977e90a973839515d212fa9d3b4765"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1714,8 +1714,8 @@ dependencies = [
 
 [[package]]
 name = "pravel-microservices"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/pravel#871a907f34e461b3c1d8e98d2bd4907d3874a21b"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/pravel#9a7cb97f30977e90a973839515d212fa9d3b4765"
 dependencies = [
  "bytes",
  "pravel-common",
@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "pravel-orm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "percent-encoding",
  "pravel",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "pravel-orm-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pravel",
  "pravel-orm",
@@ -1775,8 +1775,8 @@ dependencies = [
 
 [[package]]
 name = "pravel-platform-axum"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/pravel#871a907f34e461b3c1d8e98d2bd4907d3874a21b"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/pravel#9a7cb97f30977e90a973839515d212fa9d3b4765"
 dependencies = [
  "axum",
  "http",
@@ -1791,8 +1791,8 @@ dependencies = [
 
 [[package]]
 name = "pravel-terminus"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/terminus#af83ba777f445c2d5c5bb0f07cccb2c74e55b199"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/terminus#9bd52a1d8e24c8b0408faeeb58625648c323d6ce"
 dependencies = [
  "fs4",
  "http-body-util",
@@ -1808,8 +1808,8 @@ dependencies = [
 
 [[package]]
 name = "pravel-testing"
-version = "0.1.0"
-source = "git+https://github.com/praveldev/pravel#871a907f34e461b3c1d8e98d2bd4907d3874a21b"
+version = "0.2.0"
+source = "git+https://github.com/praveldev/pravel#9a7cb97f30977e90a973839515d212fa9d3b4765"
 dependencies = [
  "axum",
  "pravel-common",
@@ -2038,7 +2038,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3234,7 +3234,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
