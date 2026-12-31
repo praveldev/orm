@@ -1755,6 +1755,7 @@ version = "0.0.0"
 dependencies = [
  "pravel",
  "pravel-orm",
+ "pravel-testing",
  "tokio",
 ]
 

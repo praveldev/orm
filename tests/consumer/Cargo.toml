@@ -14,4 +14,6 @@ workspace = true
 [dev-dependencies]
 pravel.workspace = true
 pravel-orm = { workspace = true, features = ["sqlite"] }
+# Tests create applications without `#[pravel::main]`, which this crate allows.
+pravel-testing.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
