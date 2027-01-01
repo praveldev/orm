@@ -8,7 +8,7 @@ mod common;
 use common::MainDb;
 use pravel_orm::{Database, OrmOptions, SoftDeleteRepository};
 use sea_orm::entity::prelude::*;
-use sea_orm::{DbBackend, MockDatabase, MockExecResult};
+use sea_orm::{Condition, DbBackend, MockDatabase, MockExecResult};
 
 /// Declares a table with a delete date of one type and the test of it. `$start` and `$end` take the stored time and
 /// return a time early and late on its day, with a fraction of a second: the test is right at any hour.
@@ -62,7 +62,7 @@ macro_rules! delete_date {
                     (column.gt(end), 0, "gt end"),
                     (column.eq(stored), 1, "eq stored"),
                 ] {
-                    assert_eq!(all.find_by(filter).await.unwrap().len(), matches, "{what}");
+                    assert_eq!(all.find(filter).await.unwrap().len(), matches, "{what}");
                 }
                 assert_eq!(all.delete_by(column.lt(start)).await.unwrap(), 0);
                 assert!(rows.restore_by_id(row.id).await.unwrap());
@@ -144,6 +144,57 @@ delete_date!(
     |t| t.replace_time(TimeTime::from_hms_micro(23, 59, 59, 500_000).unwrap())
 );
 
+/// A table with a delete date, written with `#[entity]`.
+mod marked {
+    use pravel_orm::prelude::*;
+
+    /// One row.
+    #[entity("marks")]
+    pub struct Mark {
+        #[primary_key]
+        pub id: i64,
+        #[delete_date]
+        pub deleted_at: Option<ChronoDateTimeUtc>,
+    }
+}
+
+/// QY9: a deleted row that matches is hidden by `find`, `find_one`, `find_all` and `find_one_or_fail`, also in a
+/// transaction, and returned by `with_deleted` and by a query of the row.
+#[tokio::test]
+async fn no_condition_brings_deleted_rows_back() {
+    use marked::{Mark, mark};
+
+    let options = OrmOptions::new("sqlite::memory:").synchronize(|s| s.register(mark::Entity));
+    let db: Database<MainDb> = Database::connect(&options).await.unwrap();
+    let marks: SoftDeleteRepository<Mark, MainDb> = db.soft_delete_repository();
+    let row = marks.insert(mark::ActiveModel::new()).await.unwrap();
+    marks.soft_delete_by_id(row.id).await.unwrap();
+    let any = || Condition::any().add(mark::Id.eq(row.id));
+
+    assert!(marks.find(any()).await.unwrap().is_empty());
+    assert_eq!(marks.find_one(any()).await.unwrap(), None);
+    assert!(marks.find_all().await.unwrap().is_empty());
+    assert!(marks.find_one_or_fail(any()).await.is_err());
+    db.transaction(async |tx| {
+        let marks = marks.with_transaction(tx);
+        assert!(marks.find(any()).await?.is_empty());
+        assert_eq!(marks.find_one(any()).await?, None);
+        assert!(marks.find_all().await?.is_empty());
+        assert!(marks.find_one_or_fail(any()).await.is_err());
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let all = marks.with_deleted();
+    assert_eq!(all.find(any()).await.unwrap().len(), 1);
+    assert!(all.find_one(any()).await.unwrap().is_some());
+    assert_eq!(all.find_all().await.unwrap().len(), 1);
+    assert_eq!(all.find_one_or_fail(any()).await.unwrap().id, row.id);
+    let found = Mark::find(any()).all(db.connection()).await.unwrap();
+    assert_eq!(found.len(), 1);
+}
+
 /// PostgreSQL and MySQL get the time of the database in the statement, as before.
 #[tokio::test]
 async fn other_databases_write_their_own_time() {
@@ -203,7 +254,7 @@ async fn the_statement_of_the_changelog_converts_old_rows() {
 
     let time: ChronoDateTimeUtc = "2026-01-02T15:00:00Z".parse().unwrap();
     let column = chrono_utc::Column::DeletedAt;
-    assert_eq!(all.find_by(column.eq(time)).await.unwrap().len(), 1);
+    assert_eq!(all.find(column.eq(time)).await.unwrap().len(), 1);
     assert_eq!(all.find_one_by_id(2).await.unwrap(), Some(kept));
     assert_eq!(
         all.find_one_by_id(3).await.unwrap().unwrap().deleted_at,

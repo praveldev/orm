@@ -110,7 +110,7 @@ impl UsersRepository {
 
     /// Returns the users that may sign in.
     pub async fn find_active() -> Result<Vec<User>> {
-        self.find_by(user::Column::Active.eq(true)).await
+        self.find(user::Column::Active.eq(true)).await
     }
 
     /// Adds two users through a helper, one of them active. Returns how many active users there are.
@@ -128,7 +128,7 @@ impl UsersRepository {
 
     /// Returns the names with a query of SeaORM.
     pub async fn names() -> Result<Vec<String>> {
-        let users = User::find().all(self.connection()).await?;
+        let users = User::find_all().all(self.connection()).await?;
         Ok(users.into_iter().map(|user| user.name).collect())
     }
 
@@ -152,7 +152,7 @@ impl UsersRepository {
 
     /// Applies a function to every user.
     pub async fn map<T, F: Fn(User) -> T + Send>(apply: F) -> Result<Vec<T>> {
-        Ok(self.find().await?.into_iter().map(apply).collect())
+        Ok(self.find_all().await?.into_iter().map(apply).collect())
     }
 
     /// Exists on another system only.
@@ -231,7 +231,7 @@ impl NotesRepository {
 
     /// Returns how many notes SeaORM finds on the connection: all of them, and those that are not deleted.
     pub async fn on_connection() -> Result<(usize, usize)> {
-        let all = Note::find().all(self.connection()).await?;
+        let all = Note::find_all().all(self.connection()).await?;
         let live = Note::find_not_deleted().all(self.connection()).await?;
         Ok((all.len(), live.len()))
     }
@@ -239,7 +239,7 @@ impl NotesRepository {
     /// Returns the texts.
     pub async fn texts() -> Result<Vec<String>> {
         Ok(self
-            .find()
+            .find_all()
             .await?
             .into_iter()
             .map(|note| note.text)
@@ -260,7 +260,7 @@ impl NotesRepository {
 #[repository(tag::Entity, MainDb)]
 impl TagsRepository {
     /// Returns the tags in the order of their names. Hides the method of `Repository`.
-    pub async fn find() -> Result<Vec<tag::Model>> {
+    pub async fn find_all() -> Result<Vec<tag::Model>> {
         let options = FindOptions::new().order_by_asc(tag::Column::Name);
         (**self).find_with(options).await
     }
@@ -278,6 +278,28 @@ impl TagsRepository {
             ..Default::default()
         })
         .await
+    }
+}
+
+/// A class as one of 0.2.0 may be: its `find` has no argument. Every method has a name of `Repository`, one of them
+/// with other arguments, and calls the hidden one.
+#[repository(User, MainDb)]
+impl EnabledUsers {
+    /// Returns the users that may sign in. Hides `find`, which takes a condition.
+    pub async fn find() -> Result<Vec<User>> {
+        (**self).find(user::Active.eq(true)).await
+    }
+
+    /// Returns every user, the newest first.
+    pub async fn find_all() -> Result<Vec<User>> {
+        let mut users = (**self).find_all().await?;
+        users.sort_by_key(|user| std::cmp::Reverse(user.id));
+        Ok(users)
+    }
+
+    /// Returns the user with this name, or `None`.
+    pub async fn find_one(name: &str) -> Result<Option<User>> {
+        (**self).find_one(user::Name.eq(name)).await
     }
 }
 
@@ -299,7 +321,7 @@ impl ModuleOptions for ArchiveDb {
 impl ArchivedUsers {
     /// Returns the names in capitals.
     pub async fn names() -> Result<Vec<String>> {
-        let users = self.find().await?;
+        let users = self.find_all().await?;
         Ok(users.iter().map(|user| user.name.to_uppercase()).collect())
     }
 }
@@ -447,7 +469,7 @@ pub mod by_hand {
 
     impl<C: ConnectionTrait> TagsByHand<C> {
         /// Returns the tags in the order of their names.
-        pub async fn find(&self) -> Result<Vec<tag::Model>> {
+        pub async fn find_all(&self) -> Result<Vec<tag::Model>> {
             let options = pravel_orm::FindOptions::new().order_by_asc(tag::Column::Name);
             (**self).find_with(options).await
         }
@@ -706,7 +728,7 @@ async fn deleted_rows() {
     assert_eq!(notes.texts().await.unwrap(), ["first"]);
 }
 
-/// Asserts, for a class by the macro or by hand, that its `find` and `count` win over those of `Repository`, outside
+/// Asserts, for a class by the macro or by hand, that its `find_all` and `count` win over those of `Repository`, outside
 /// and inside a transaction, and that `Repository` does not call them.
 macro_rules! own_names {
     ($class:ident) => {{
@@ -717,15 +739,15 @@ macro_rules! own_names {
         }
         let names =
             |tags: Vec<tag::Model>| tags.into_iter().map(|tag| tag.name).collect::<Vec<_>>();
-        assert_eq!(names(tags.find().await.unwrap()), ["a", "b"]);
-        assert_eq!(names((*tags).find().await.unwrap()), ["b", "a"]);
+        assert_eq!(names(tags.find_all().await.unwrap()), ["a", "b"]);
+        assert_eq!(names((*tags).find_all().await.unwrap()), ["b", "a"]);
         assert_eq!(tags.count().await.unwrap(), 20);
         let (_, total) = tags.find_and_count(FindOptions::new()).await.unwrap();
         assert_eq!(total, 2);
         db.transaction(async |tx| {
             let tags = tags.with_transaction(tx);
             tags.add("0").await?;
-            assert_eq!(names(tags.find().await?), ["0", "a", "b"]);
+            assert_eq!(names(tags.find_all().await?), ["0", "a", "b"]);
             assert_eq!(tags.count().await?, 30);
             Ok(())
         })
@@ -740,6 +762,33 @@ macro_rules! own_names {
 async fn names_of_the_repository() {
     own_names!(TagsRepository);
     own_names!(TagsByHand);
+}
+
+/// QY10: a method of the class wins, also with other arguments, and `(**self)` reaches the hidden one, outside and
+/// inside a transaction.
+#[tokio::test]
+async fn own_methods_named_find() {
+    let db = database().await;
+    let users = EnabledUsers::from(db.repository());
+    for (name, active) in [("Ada", true), ("Bob", false)] {
+        users.insert(named(name, active)).await.unwrap();
+    }
+    let names = |users: Vec<User>| users.into_iter().map(|user| user.name).collect::<Vec<_>>();
+    assert_eq!(names(users.find().await.unwrap()), ["Ada"]);
+    assert_eq!(names(users.find_all().await.unwrap()), ["Bob", "Ada"]);
+    assert_eq!(users.find_one("Eve").await.unwrap(), None);
+    let hidden = (*users).find(user::Active.eq(false)).await.unwrap();
+    assert_eq!(names(hidden), ["Bob"]);
+    db.transaction(async |tx| {
+        let users = users.with_transaction(tx);
+        users.insert(named("Cy", true)).await?;
+        assert_eq!(names(users.find().await?), ["Ada", "Cy"]);
+        assert_eq!(names(users.find_all().await?), ["Cy", "Bob", "Ada"]);
+        assert!(users.find_one("Cy").await?.is_some());
+        Ok(())
+    })
+    .await
+    .unwrap();
 }
 
 /// Accepts a future that may move to another thread.

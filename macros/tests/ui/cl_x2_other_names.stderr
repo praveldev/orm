@@ -1,0 +1,101 @@
+error: `Option<..>` as the type of the field makes a column nullable: remove `nullable`
+  --> tests/ui/cl_x2_other_names.rs:10:14
+   |
+10 |     #[column(nullable)]
+   |              ^^^^^^^^
+
+error: a query reads every column. To leave a field out of answers, write `#[exclude]`
+  --> tests/ui/cl_x2_other_names.rs:12:14
+   |
+12 |     #[column(select = false)]
+   |              ^^^^^^
+
+error: write it in the type: `type = "varchar(40)"`, `type = "decimal(16, 4)"`
+  --> tests/ui/cl_x2_other_names.rs:14:14
+   |
+14 |     #[column(length = 40)]
+   |              ^^^^^^
+
+error: write it in the type: `type = "varchar(40)"`, `type = "decimal(16, 4)"`
+  --> tests/ui/cl_x2_other_names.rs:16:14
+   |
+16 |     #[column(precision = 16)]
+   |              ^^^^^^^^^
+
+error: write it in the type: `type = "varchar(40)"`, `type = "decimal(16, 4)"`
+  --> tests/ui/cl_x2_other_names.rs:18:14
+   |
+18 |     #[column(scale = 4)]
+   |              ^^^^^
+
+error: the type of the field is the enum: derive `DeriveActiveEnum` for it
+  --> tests/ui/cl_x2_other_names.rs:20:14
+   |
+20 |     #[column(enum = Status)]
+   |              ^^^^
+
+error: write `#[primary_key]` on the field
+  --> tests/ui/cl_x2_other_names.rs:22:14
+   |
+22 |     #[column(primary)]
+   |              ^^^^^^^
+
+error: write `#[primary_key]` on the field
+  --> tests/ui/cl_x2_other_names.rs:24:14
+   |
+24 |     #[column(primary_key)]
+   |              ^^^^^^^^^^^
+
+error: leave the field out of the DTO instead
+  --> tests/ui/cl_x2_other_names.rs:26:14
+   |
+26 |     #[column(insert = false)]
+   |              ^^^^^^
+
+error: leave the field out of the DTO instead
+  --> tests/ui/cl_x2_other_names.rs:28:14
+   |
+28 |     #[column(update = false)]
+   |              ^^^^^^
+
+error: it is `name` here
+  --> tests/ui/cl_x2_other_names.rs:30:14
+   |
+30 |     #[column(column_name = "a")]
+   |              ^^^^^^^^^^^
+
+error: it is `type` here
+  --> tests/ui/cl_x2_other_names.rs:32:14
+   |
+32 |     #[column(column_type = "Text")]
+   |              ^^^^^^^^^^^
+
+error: it is `default` here
+  --> tests/ui/cl_x2_other_names.rs:34:14
+   |
+34 |     #[column(default_value = 0)]
+   |              ^^^^^^^^^^^^^
+
+error: it is `index` here
+  --> tests/ui/cl_x2_other_names.rs:36:14
+   |
+36 |     #[column(indexed)]
+   |              ^^^^^^^
+
+error: it is `unique` here
+  --> tests/ui/cl_x2_other_names.rs:38:14
+   |
+38 |     #[column(unique_key = "a")]
+   |              ^^^^^^^^^^
+
+error: it is `default` here, with SQL without quotes: `default = now()`
+  --> tests/ui/cl_x2_other_names.rs:40:14
+   |
+40 |     #[column(default_expr = "a")]
+   |              ^^^^^^^^^^^^
+
+error: it is `default` here, with SQL without quotes: `default = now()`
+  --> tests/ui/cl_x2_other_names.rs:42:14
+   |
+42 |     #[column(default_sql = "a")]
+   |              ^^^^^^^^^^^

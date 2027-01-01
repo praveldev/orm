@@ -96,7 +96,7 @@ impl BlogService {
     /// Returns the posts that readers see. Fails when the database does.
     pub async fn published(&self) -> Result<Vec<post::Model>> {
         self.posts
-            .find_by(post::Column::Status.eq(Status::Published))
+            .find(post::Column::Status.eq(Status::Published))
             .await
     }
 
@@ -128,8 +128,7 @@ impl BlogService {
 impl PostsRepository {
     /// Returns the posts that readers see. Fails when the database does.
     pub async fn published() -> Result<Vec<post::Model>> {
-        self.find_by(post::Column::Status.eq(Status::Published))
-            .await
+        self.find(post::Column::Status.eq(Status::Published)).await
     }
 }
 

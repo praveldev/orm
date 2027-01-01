@@ -35,7 +35,7 @@
 //!
 //! async fn use_them(users: Repository<User, MainDb>, db: Database<MainDb>, user: user::Model) -> Result<()> {
 //!     let tx = db.begin().await?;
-//!     users.with_transaction(&tx).find().await?;
+//!     users.with_transaction(&tx).find_all().await?;
 //!     users.update(sea_orm::IntoActiveModel::into_active_model(user)).await?;
 //!     Ok(())
 //! }
@@ -127,7 +127,7 @@
 //!
 //! async fn use_them(users: Repository<User, MainDb>, reports: Database<ReportsDb>) -> Result<()> {
 //!     let tx = reports.begin().await?;
-//!     users.with_transaction(&tx).find().await?;
+//!     users.with_transaction(&tx).find_all().await?;
 //!     Ok(())
 //! }
 //! # fn main() {}

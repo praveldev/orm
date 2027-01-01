@@ -1,0 +1,5 @@
+error: write a lifecycle hook in a block of its own: `#[injectable] impl UsersRepository { async fn on_module_init() .. }`
+  --> tests/ui/hk_x11_lifecycle_hook.rs:30:14
+   |
+30 |     async fn on_module_init() -> Result<()> {
+   |              ^^^^^^^^^^^^^^

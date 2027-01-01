@@ -34,13 +34,35 @@ pub fn module(name: &Ident) -> Ident {
     }
 }
 
-/// Returns `name` in upper camel case, as SeaORM names the variants of `Column`.
+/// Returns `name` in upper camel case, as SeaORM names the variants of `Column`: a word begins behind `_`, at the
+/// capital letter of `aB`, and at the second one of `ABc`, and has one capital letter. `userID` is `UserId`.
 fn camel(name: &str) -> String {
     let mut output = String::new();
-    for part in name.split('_') {
-        let mut letters = part.chars();
-        output.extend(letters.next().into_iter().flat_map(char::to_uppercase));
-        output.push_str(letters.as_str());
+    for part in name.split(|letter: char| !letter.is_alphanumeric()) {
+        let mut begins = true;
+        // Whether the last letter with a case was a capital one. `None` at the begin of a word.
+        let mut capital = None;
+        let mut letters = part.chars().peekable();
+        while let Some(letter) = letters.next() {
+            let next = letters.peek().copied();
+            let word_begins = capital == Some(true)
+                && letter.is_uppercase()
+                && next.is_some_and(char::is_lowercase);
+            if begins || word_begins {
+                output.extend(letter.to_uppercase());
+            } else {
+                output.extend(letter.to_lowercase());
+            }
+            if word_begins {
+                capital = None;
+            } else if letter.is_uppercase() || letter.is_lowercase() {
+                capital = Some(letter.is_uppercase());
+            }
+            begins = capital == Some(false) && next.is_some_and(char::is_uppercase);
+            if begins {
+                capital = None;
+            }
+        }
     }
     if output == "Self" {
         output.push('_');

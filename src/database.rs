@@ -49,7 +49,7 @@ impl<O: 'static> Database<O> {
         }
     }
 
-    /// Returns the connection, for every query of SeaORM: `User::find().all(db.connection())`
+    /// Returns the connection, for every query of SeaORM: `User::find_all().all(db.connection())`
     /// (`dataSource.manager`). Their values are not checked: on SQLite and PostgreSQL, a `u64` above `i64::MAX` makes
     /// them panic.
     pub fn connection(&self) -> &DatabaseConnection {

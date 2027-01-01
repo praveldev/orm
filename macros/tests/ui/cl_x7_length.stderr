@@ -1,0 +1,17 @@
+error: a length begins at 1
+  --> tests/ui/cl_x7_length.rs:14:21
+   |
+14 |     #[column(type = "varchar(0)")]
+   |                     ^^^^^^^^^^^^
+
+error: a precision begins at 1
+  --> tests/ui/cl_x7_length.rs:16:21
+   |
+16 |     #[column(type = "decimal(0, 0)")]
+   |                     ^^^^^^^^^^^^^^^
+
+error: the scale is larger than the precision: `decimal(16, 4)` has 16 digits, 4 of them behind the point
+  --> tests/ui/cl_x7_length.rs:18:21
+   |
+18 |     #[column(type = "decimal(4, 16)")]
+   |                     ^^^^^^^^^^^^^^^^

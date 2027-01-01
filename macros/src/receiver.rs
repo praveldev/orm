@@ -1,7 +1,7 @@
 //! Adds the `&self` that a method leaves out, as `#[injectable]` does.
 //!
-//! A copy of what `#[repository]` needs of `crates/macros/src/receiver.rs` in the repository `pravel`, because the crates
-//! of the framework offer no macro for it. Make a fix in both.
+//! A copy of what `#[repository]` needs of `crates/macros/src/receiver.rs` in the repository `pravel`, because the
+//! crates of the framework offer no macro for it. Make a fix in both.
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::ToTokens;

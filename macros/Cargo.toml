@@ -16,6 +16,10 @@ workspace = true
 [lib]
 proc-macro = true
 
+[features]
+# Set by the feature `openapi` of `pravel-orm`: each row of `#[entity]` gets a schema.
+openapi = []
+
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true
@@ -25,7 +29,9 @@ syn.workspace = true
 [dev-dependencies]
 pravel.workspace = true
 pravel-testing.workspace = true
-pravel-orm = { path = "..", features = ["sqlite", "synchronize", "with-chrono"] }
+# With `openapi`, so that the suites see the schema whichever features the command names. The consumer in `tests/`
+# is without it.
+pravel-orm = { path = "..", features = ["openapi", "sqlite", "synchronize", "with-chrono"] }
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 trybuild.workspace = true

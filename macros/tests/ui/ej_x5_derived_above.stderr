@@ -1,0 +1,9 @@
+error[E0119]: conflicting implementations of trait `Serialize` for type `user::Model`
+ --> tests/ui/ej_x5_derived_above.rs:7:1
+  |
+6 | #[derive(serde::Serialize)]
+  |          ---------------- first implementation here
+7 | #[entity("users")]
+  | ^^^^^^^^^^^^^^^^^^ conflicting implementation for `user::Model`
+  |
+  = note: this error originates in the derive macro `::pravel::__private::serde::Serialize` (in Nightly builds, run with -Z macro-backtrace for more info)

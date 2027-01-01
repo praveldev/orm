@@ -1,0 +1,11 @@
+error: there is no setting `defualt`: `#[column]` takes `name`, `type`, `default`, `comment`, `index`, `unique` and `renamed_from`. Other settings of SeaORM go into `#[sea_orm(..)]`
+  --> tests/ui/cl_x1_unknown.rs:10:14
+   |
+10 |     #[column(defualt = 0)]
+   |              ^^^^^^^
+
+error: there is no setting `text`: `#[column]` takes `name`, `type`, `default`, `comment`, `index`, `unique` and `renamed_from`. Other settings of SeaORM go into `#[sea_orm(..)]`
+  --> tests/ui/cl_x1_unknown.rs:12:14
+   |
+12 |     #[column(text)]
+   |              ^^^^

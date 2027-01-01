@@ -1,4 +1,4 @@
-//! RP-X16: a method that hides one of `Repository` and means to call it.
+//! RP-X16 and QY-X4: a method that hides one of `Repository` and means to call it.
 
 use pravel_orm::prelude::*;
 
@@ -16,9 +16,9 @@ pub struct MainDb;
 /// The users.
 #[repository(User, MainDb)]
 impl Users {
-    /// Would need `(**self).find()`.
-    pub async fn find() -> pravel::Result<Vec<User>> {
-        self.find().await
+    /// Would need `(**self).find_all()`.
+    pub async fn find_all() -> pravel::Result<Vec<User>> {
+        self.find_all().await
     }
 }
 

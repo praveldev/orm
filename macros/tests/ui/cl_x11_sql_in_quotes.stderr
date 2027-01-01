@@ -1,0 +1,17 @@
+error: in quotes this is a text and not SQL. Remove the quotes: `default = now()`
+  --> tests/ui/cl_x11_sql_in_quotes.rs:10:24
+   |
+10 |     #[column(default = "now()")]
+   |                        ^^^^^^^
+
+error: in quotes this is a text and not SQL. Remove the quotes: `default = CURRENT_TIMESTAMP`
+  --> tests/ui/cl_x11_sql_in_quotes.rs:12:24
+   |
+12 |     #[column(default = "CURRENT_TIMESTAMP")]
+   |                        ^^^^^^^^^^^^^^^^^^^
+
+error: in quotes this is a text and not SQL. Write `default = sql("1 + random()")`
+  --> tests/ui/cl_x11_sql_in_quotes.rs:14:24
+   |
+14 |     #[column(default = "1 + random()")]
+   |                        ^^^^^^^^^^^^^^

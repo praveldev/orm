@@ -8,3 +8,14 @@ error[E0592]: duplicate definitions with name `find`
    |     --------- other definition for `find`
    |
    = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0592]: duplicate definitions with name `find_all`
+  --> tests/ui/en_x23_own_find.rs:6:1
+   |
+ 6 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^ duplicate definitions for `find_all`
+...
+17 |     fn find_all() {}
+   |     ------------- other definition for `find_all`
+   |
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)

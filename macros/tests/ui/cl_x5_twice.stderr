@@ -1,0 +1,17 @@
+error: `name` is written twice
+  --> tests/ui/cl_x5_twice.rs:10:33
+   |
+10 |     #[column(name = "a", index, name = "b")]
+   |                                 ^^^^
+
+error: `default` is written twice
+  --> tests/ui/cl_x5_twice.rs:12:27
+   |
+12 |     #[column(default = 0, default = now())]
+   |                           ^^^^^^^
+
+error: `#[column]` is written twice
+  --> tests/ui/cl_x5_twice.rs:15:5
+   |
+15 |     #[column(name = "c")]
+   |     ^^^^^^^^^^^^^^^^^^^^^

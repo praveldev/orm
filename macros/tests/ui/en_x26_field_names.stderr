@@ -1,10 +1,10 @@
-error: `_2fa_id` gives no name for a variant of `Column`: begin it with a letter, and keep the name in the database with `#[sea_orm(column_name = "..")]`
+error: `_2fa_id` gives no name for a variant of `Column`: begin it with a letter, and keep the name in the database with `#[column(name = "..")]`
   --> tests/ui/en_x26_field_names.rs:10:5
    |
 10 |     _2fa_id: i64,
    |     ^^^^^^^
 
-error: `_1` gives no name for a variant of `Column`: begin it with a letter, and keep the name in the database with `#[sea_orm(column_name = "..")]`
+error: `_1` gives no name for a variant of `Column`: begin it with a letter, and keep the name in the database with `#[column(name = "..")]`
   --> tests/ui/en_x26_field_names.rs:11:29
    |
 11 |     #[belongs_to(User, to = _1)]

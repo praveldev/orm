@@ -1,0 +1,5 @@
+error: for the default of the column, write `#[column(default = ..)]`
+  --> tests/ui/ej_x3_default.rs:10:5
+   |
+10 |     #[default(0)]
+   |     ^^^^^^^^^^^^^

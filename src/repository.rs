@@ -112,25 +112,37 @@ where
         Checked(&self.connection)
     }
 
-    /// Returns every row (`find()`). Fails when the database does, as all methods here.
-    pub async fn find(&self) -> Result<Vec<E::Model>> {
-        Ok(S::scope(E::find()).all(&self.checked()).await?)
-    }
-
-    /// Returns the rows that match (`findBy`).
-    pub async fn find_by(&self, filter: impl IntoCondition) -> Result<Vec<E::Model>> {
+    /// Returns the rows that match (`find({ where })`, `findBy`): `orders.find(order::UserId.eq(id))`. Every row is
+    /// [`find_all`](Self::find_all). Fails when the database does, as all methods here.
+    pub async fn find(&self, condition: impl IntoCondition) -> Result<Vec<E::Model>> {
         Ok(S::scope(E::find())
-            .filter(filter)
+            .filter(condition)
             .all(&self.checked())
             .await?)
     }
 
-    /// Returns one row that matches, or `None` (`findOneBy`).
-    pub async fn find_one_by(&self, filter: impl IntoCondition) -> Result<Option<E::Model>> {
+    /// Returns one row that matches, or `None` (`findOne({ where })`, `findOneBy`). When several match, the database
+    /// decides which: for an order, use [`find_one_with`](Self::find_one_with).
+    pub async fn find_one(&self, condition: impl IntoCondition) -> Result<Option<E::Model>> {
         Ok(S::scope(E::find())
-            .filter(filter)
+            .filter(condition)
             .one(&self.checked())
             .await?)
+    }
+
+    /// Returns every row (`find()`).
+    pub async fn find_all(&self) -> Result<Vec<E::Model>> {
+        Ok(S::scope(E::find()).all(&self.checked()).await?)
+    }
+
+    /// The same as [`find`](Self::find), which is the name to use.
+    pub async fn find_by(&self, filter: impl IntoCondition) -> Result<Vec<E::Model>> {
+        self.find(filter).await
+    }
+
+    /// The same as [`find_one`](Self::find_one), which is the name to use.
+    pub async fn find_one_by(&self, filter: impl IntoCondition) -> Result<Option<E::Model>> {
+        self.find_one(filter).await
     }
 
     /// Returns the row with this primary key, or `None` (`findOneBy({ id })`).
@@ -200,11 +212,16 @@ where
         Ok(select.one(&self.checked()).await?)
     }
 
-    /// Returns one row that matches (`findOneByOrFail`). Fails with `DbErr::RecordNotFound` without one, which
+    /// Returns one row that matches (`findOneOrFail`). Fails with `DbErr::RecordNotFound` without one, which
     /// [`OrmExceptionFilter`](crate::OrmExceptionFilter) answers with 404.
-    pub async fn find_one_by_or_fail(&self, filter: impl IntoCondition) -> Result<E::Model> {
-        let found = self.find_one_by(filter).await?;
+    pub async fn find_one_or_fail(&self, condition: impl IntoCondition) -> Result<E::Model> {
+        let found = self.find_one(condition).await?;
         Ok(found.ok_or_else(no_row::<E>)?)
+    }
+
+    /// The same as [`find_one_or_fail`](Self::find_one_or_fail), which is the name to use.
+    pub async fn find_one_by_or_fail(&self, filter: impl IntoCondition) -> Result<E::Model> {
+        self.find_one_or_fail(filter).await
     }
 
     /// Returns the row with this primary key (`findOneByOrFail({ id })`). Fails with `DbErr::RecordNotFound` without
@@ -322,7 +339,7 @@ where
     /// (`findOne({ where, lock: { mode } })`). Waits while another transaction holds the lock. It exists only on a
     /// repository inside a transaction, because a lock outside of one ends with the statement.
     ///
-    /// SQLite has no locks of rows: there it reads the row as [`find_one_by`](Self::find_one_by) does.
+    /// SQLite has no locks of rows: there it reads the row as [`find_one`](Self::find_one) does.
     pub async fn find_one_by_with_lock(
         &self,
         filter: impl IntoCondition,

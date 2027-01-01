@@ -1,0 +1,72 @@
+error[E0277]: `PasswordHash` cannot be written as JSON. When no answer may show it, write `#[exclude]` on the field; otherwise put `#[interface]` on the type
+  --> tests/ui/ej_x1_not_written.rs:14:20
+   |
+14 |     password_hash: PasswordHash,
+   |                    ^^^^^^^^^^^^ not written as JSON
+   |
+help: the trait `pravel_orm::__private::WrittenAsJson` is not implemented for `PasswordHash`
+  --> tests/ui/ej_x1_not_written.rs:7:1
+   |
+ 7 | pub struct PasswordHash(pub String);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `pravel_orm::__private::written_as_json`
+  --> $WORKSPACE/src/lib.rs
+   |
+   |     pub const fn written_as_json<T: WrittenAsJson + ?Sized>() {}
+   |                                     ^^^^^^^^^^^^^ required by this bound in `written_as_json`
+
+error[E0277]: the trait bound `PasswordHash: serde::Serialize` is not satisfied
+  --> tests/ui/ej_x1_not_written.rs:10:1
+   |
+10 | #[entity("users")]
+   | ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `Serialize` is not implemented for `PasswordHash`
+  --> tests/ui/ej_x1_not_written.rs:7:1
+   |
+ 7 | pub struct PasswordHash(pub String);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   = note: for local types consider adding `#[derive(serde::Serialize)]` to your `PasswordHash` type
+   = note: for types from other crates check whether the crate offers a `serde` feature flag
+   = help: the following other types implement trait `Serialize`:
+             &'a T
+             &'a mut T
+             ()
+             (T,)
+             (T0, T1)
+             (T0, T1, T2)
+             (T0, T1, T2, T3)
+             (T0, T1, T2, T3, T4)
+           and $N others
+note: required by a bound in `pravel::serde::ser::SerializeStruct::serialize_field`
+  --> $CARGO/serde_core-$VERSION/src/ser/mod.rs
+   |
+   | pub trait SerializeStruct {
+...
+   |     fn serialize_field<T>(&mut self, key: &'static str, value: &T) -> Result<(), Self::Error>
+   |     where
+   |         T: ?Sized + Serialize;
+   |                     ^^^^^^^^^ required by this bound in `SerializeStruct::serialize_field`
+   = note: this error originates in the attribute macro `entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `PasswordHash: pravel_orm::__private::schemars::JsonSchema` is not satisfied
+  --> tests/ui/ej_x1_not_written.rs:14:20
+   |
+14 |     password_hash: PasswordHash,
+   |                    ^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `pravel_orm::__private::schemars::JsonSchema` is not implemented for `PasswordHash`
+  --> tests/ui/ej_x1_not_written.rs:7:1
+   |
+ 7 | pub struct PasswordHash(pub String);
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   = help: the following other types implement trait `pravel_orm::__private::schemars::JsonSchema`:
+             &'a T
+             &'a mut T
+             ()
+             (T0, T1)
+             (T0, T1, T2)
+             (T0, T1, T2, T3)
+             (T0, T1, T2, T3, T4)
+             (T0, T1, T2, T3, T4, T5)
+           and $N others

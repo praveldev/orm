@@ -1,0 +1,17 @@
+error: a field of type `i64` cannot be stored as `text`: remove `type`, or change the type of the field
+  --> tests/ui/cl_x8_type_of_field.rs:10:21
+   |
+10 |     #[column(type = "text")]
+   |                     ^^^^^^
+
+error: a field of type `f64` cannot be stored as `decimal(16, 4)`: remove `type`, or change the type of the field
+  --> tests/ui/cl_x8_type_of_field.rs:12:21
+   |
+12 |     #[column(type = "decimal(16, 4)")]
+   |                     ^^^^^^^^^^^^^^^^
+
+error: a field of type `String` cannot be stored as `jsonb`: remove `type`, or change the type of the field
+  --> tests/ui/cl_x8_type_of_field.rs:14:21
+   |
+14 |     #[column(type = "jsonb")]
+   |                     ^^^^^^^

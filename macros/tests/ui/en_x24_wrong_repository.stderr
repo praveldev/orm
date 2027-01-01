@@ -1,18 +1,12 @@
-error[E0599]: the method `find` exists for reference `&Repository<Dto, MainDb>`, but its trait bounds were not satisfied
+error[E0599]: the method `find_all` exists for reference `&Repository<Dto, MainDb>`, but its trait bounds were not satisfied
   --> tests/ui/en_x24_wrong_repository.rs:20:18
    |
  9 | struct Dto;
    | ---------- doesn't satisfy `<Dto as EntityTarget>::Entity = Dto` or `Dto: pravel_orm::prelude::EntityTrait`
 ...
-20 |     let _ = dtos.find().await;
-   |                  ^^^^ this is an associated function, not a method
+20 |     let _ = dtos.find_all().await;
+   |                  ^^^^^^^^ method cannot be called on `&Repository<Dto, MainDb>` due to unsatisfied trait bounds
    |
-   = note: found the following associated functions; to be used as methods, functions must have a `self` parameter
-note: the candidate is defined in the trait `pravel_orm::prelude::EntityTrait`
-  --> $CARGO/sea-orm-$VERSION/src/entity/base_entity.rs
-   |
-   |     fn find() -> Select<Self> {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: the following trait bounds were not satisfied:
            `Dto: pravel_orm::prelude::EntityTrait`
            `Dto: pravel_orm::prelude::EntityTrait`
@@ -22,11 +16,6 @@ note: the trait `pravel_orm::prelude::EntityTrait` must be implemented
    |
    | pub trait EntityTrait: EntityName {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: use associated function syntax instead
-   |
-20 -     let _ = dtos.find().await;
-20 +     let _ = Repository::<Dto, MainDb>::find().await;
-   |
 
 error[E0277]: the trait bound `Dto: IntoActiveModel<ActiveModel>` is not satisfied
   --> tests/ui/en_x24_wrong_repository.rs:21:26

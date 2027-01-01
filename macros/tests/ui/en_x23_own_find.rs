@@ -1,8 +1,8 @@
-//! EN-X23: a function of the user with the name of a generated one.
+//! EN-X23 and QY-X3: functions of the user with the names of generated ones.
 
 use pravel_orm::prelude::*;
 
-/// Has a function `find`.
+/// Has functions `find` and `find_all`.
 #[entity("users")]
 struct User {
     #[primary_key]
@@ -12,6 +12,9 @@ struct User {
 impl User {
     /// Is there already.
     fn find() {}
+
+    /// Is there too.
+    fn find_all() {}
 }
 
 /// Does nothing.

@@ -261,6 +261,13 @@ fn what_is_written_and_what_is_named_for_a_table_that_exists() {
             "people.required"
         ]
     );
+    let reasons = answer["left_out"].to_string();
+    for hint in [
+        "#[column(default = ..)]",
+        "#[column(renamed_from = \\\"..\\\")]",
+    ] {
+        assert!(reasons.contains(hint), "{reasons}");
+    }
     execute(&file, &up);
     execute(&file, &strings(&answer, "down"));
     let names = |schema: &[String]| -> Vec<String> {
@@ -842,4 +849,82 @@ fn a_missing_key_of_sqlite_is_not_done() {
         left(&synced).contains(&"cli_books.author_id".to_owned()),
         "{synced}"
     );
+}
+
+alone!(unplaced, "placements" {
+    /// Gets another name.
+    pub name: String,
+    /// Gets a unique key.
+    #[sea_orm(default_value = 1)]
+    pub shelf: i64,
+    /// Gets the same key.
+    #[sea_orm(default_value = 2)]
+    pub position: i64,
+});
+
+alone!(placed_by_hand, "placements" {
+    /// Renamed.
+    #[sea_orm(renamed_from = "name")]
+    pub title: String,
+    /// In a unique key, with a default.
+    #[sea_orm(unique_key = "spot", default_value = 1)]
+    pub shelf: i64,
+    /// In the same key.
+    #[sea_orm(unique_key = "spot", default_value = 2)]
+    pub position: i64,
+    /// With a text as its default.
+    #[sea_orm(column_type = "Text", default_value = "draft")]
+    pub state: String,
+});
+
+/// The entity of `placed_by_hand` with `#[column]`.
+mod placed_by_column {
+    use pravel_orm::prelude::*;
+
+    /// One row.
+    #[entity("placements")]
+    pub struct Placement {
+        #[primary_key]
+        pub id: i64,
+        #[column(renamed_from = "name")]
+        pub title: String,
+        #[column(unique = "spot", default = 1)]
+        pub shelf: i64,
+        #[column(unique = "spot", default = 2)]
+        pub position: i64,
+        #[column(type = "text", default = "draft")]
+        pub state: String,
+    }
+}
+
+/// `#[column]` gives the statements of `#[sea_orm(..)]`, for a new table and for one that exists, and a second
+/// comparison finds nothing.
+#[test]
+fn column_settings_give_the_statements_of_sea_orm() {
+    let by_hand: fn(Entities) -> Entities = |list| list.register(placed_by_hand::Entity);
+    let by_column: fn(Entities) -> Entities =
+        |list| list.register(placed_by_column::placement::Entity);
+    for existing in [false, true] {
+        let statements = [by_hand, by_column].map(|register| {
+            let file = folder().join("db.sqlite");
+            execute::<&str>(&file, &[]);
+            if existing {
+                let options = with(&file, |list| list.register(unplaced::Entity));
+                let (code, synced) = run(&options, &["schema:sync"]);
+                assert_eq!(code, 0, "{synced}");
+            }
+            let options = with(&file, register);
+            let (code, answer) = run(&options, &["migration:generate"]);
+            assert_eq!((code, &answer["left_out"]), (0, &json!([])), "{answer}");
+            let up = strings(&answer, "up");
+            execute(&file, &up);
+            let (code, again) = run(&options, &["migration:generate", "--check"]);
+            assert_eq!((code, &again["up"]), (0, &json!([])), "{again}");
+            up
+        });
+        assert_eq!(statements[0], statements[1], "existing: {existing}");
+        let all = statements[1].join("\n");
+        assert!(all.contains("DEFAULT 'draft'"), "{all}");
+        assert_eq!(all.contains("RENAME COLUMN"), existing, "{all}");
+    }
 }

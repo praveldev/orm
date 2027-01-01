@@ -28,15 +28,15 @@ struct NewUser {
     name: String,
 }
 
-/// `find`, `find_by`, `find_one_by`, `find_one_by_id`, `count` and `count_by` on an empty table.
+/// `find_all`, `find`, `find_one`, `find_one_by_id`, `count` and `count_by` on an empty table.
 #[tokio::test]
 async fn reading_an_empty_table() {
     let db = database().await;
     let users: Users = db.repository();
     let by_name = || user::Column::Name.eq("Ada");
-    assert!(users.find().await.unwrap().is_empty());
-    assert!(users.find_by(by_name()).await.unwrap().is_empty());
-    assert_eq!(users.find_one_by(by_name()).await.unwrap(), None);
+    assert!(users.find_all().await.unwrap().is_empty());
+    assert!(users.find(by_name()).await.unwrap().is_empty());
+    assert_eq!(users.find_one(by_name()).await.unwrap(), None);
     assert_eq!(users.find_one_by_id(1).await.unwrap(), None);
     assert_eq!(users.count().await.unwrap(), 0);
     assert_eq!(users.count_by(by_name()).await.unwrap(), 0);
@@ -51,17 +51,17 @@ async fn reading_hits_and_misses() {
     let bob = users.insert(named("Bob")).await.unwrap();
     let name = |name: &str| user::Column::Name.eq(name);
 
-    assert_eq!(users.find().await.unwrap().len(), 2);
+    assert_eq!(users.find_all().await.unwrap().len(), 2);
     assert_eq!(
-        users.find_by(name("Bob")).await.unwrap(),
+        users.find(name("Bob")).await.unwrap(),
         std::slice::from_ref(&bob)
     );
-    assert!(users.find_by(name("Eve")).await.unwrap().is_empty());
+    assert!(users.find(name("Eve")).await.unwrap().is_empty());
     assert_eq!(
-        users.find_one_by(name("Ada")).await.unwrap(),
+        users.find_one(name("Ada")).await.unwrap(),
         Some(ada.clone())
     );
-    assert_eq!(users.find_one_by(name("Eve")).await.unwrap(), None);
+    assert_eq!(users.find_one(name("Eve")).await.unwrap(), None);
     assert_eq!(users.find_one_by_id(bob.id).await.unwrap(), Some(bob));
     assert_eq!(users.find_one_by_id(99).await.unwrap(), None);
     assert_eq!(users.count().await.unwrap(), 2);
@@ -210,7 +210,7 @@ async fn a_mock_database() {
         .into_connection();
     let db: Db = Database::from_connection(connection);
     let users: Users = db.repository();
-    assert_eq!(users.find().await.unwrap(), [row]);
+    assert_eq!(users.find_all().await.unwrap(), [row]);
     assert_eq!(
         db.sqlite_pool().err(),
         Some(OrmError::WrongDatabase("SQLite"))
@@ -317,17 +317,18 @@ async fn a_key_too_large_is_an_error() {
     }
 }
 
-/// `find_by`, `find_one_by`, `count_by` and `delete_by` refuse a value that is too large in their filter.
+/// `find`, `find_one`, `count_by` and `delete_by` refuse a value that is too large in their filter.
 #[tokio::test]
 async fn a_filter_too_large_is_an_error() {
     let db = gauges().await;
     let gauges: Gauges = db.repository();
-    assert_too_large(gauges.find_by(too_high()).await);
-    assert_too_large(gauges.find_one_by(too_high()).await);
+    assert_too_large(gauges.find(too_high()).await);
+    assert_too_large(gauges.find_one(too_high()).await);
+    assert_too_large(gauges.find_one_or_fail(too_high()).await);
     assert_too_large(gauges.count_by(too_high()).await);
     assert_too_large(gauges.delete_by(too_high()).await);
     let among = || gauge::Column::Id.is_in([1, u64::MAX]);
-    assert_too_large(gauges.find_by(among()).await);
+    assert_too_large(gauges.find(among()).await);
 }
 
 /// OR-45: `FindOptions`, `increment`, `insert_many`, `upsert` and `save` refuse a value that is too large.
@@ -383,8 +384,8 @@ async fn too_large_in_a_transaction_is_an_error() {
     let inside = gauges.with_transaction(&tx);
     let row = |id, level| gauge::Model { id, level };
     assert_too_large(sendable(inside.find_one_by_id(u64::MAX)).await);
-    assert_too_large(sendable(inside.find_by(too_high())).await);
-    assert_too_large(sendable(inside.find_one_by(too_high())).await);
+    assert_too_large(sendable(inside.find(too_high())).await);
+    assert_too_large(sendable(inside.find_one(too_high())).await);
     assert_too_large(sendable(inside.count_by(too_high())).await);
     assert_too_large(sendable(inside.insert(row(u64::MAX, 1))).await);
     assert_too_large(sendable(inside.update(row(u64::MAX, 1).into_active_model())).await);
@@ -415,8 +416,8 @@ async fn the_largest_number_of_the_database_works() {
     };
     let level = || gauge::Column::Level.eq(largest);
     assert_eq!(gauges.find_one_by_id(largest).await.unwrap(), None);
-    assert!(gauges.find_by(level()).await.unwrap().is_empty());
-    assert_eq!(gauges.find_one_by(level()).await.unwrap(), None);
+    assert!(gauges.find(level()).await.unwrap().is_empty());
+    assert_eq!(gauges.find_one(level()).await.unwrap(), None);
 
     // The row is written; only reading it back fails.
     let error = gauges.insert(row.clone()).await.unwrap_err();
@@ -556,7 +557,7 @@ async fn rows_that_must_be_there() {
     let secret = || product::Column::Name.eq("secret-7f");
     assert!(!products.exists_by(secret()).await.unwrap());
     let errors = [
-        products.find_one_by_or_fail(secret()).await.unwrap_err(),
+        products.find_one_or_fail(secret()).await.unwrap_err(),
         products.find_one_by_id_or_fail(99).await.unwrap_err(),
     ];
     for error in errors {
@@ -573,7 +574,7 @@ async fn rows_that_must_be_there() {
     }
     let row = products.insert(item("secret-7f", 1)).await.unwrap();
     assert!(products.exists_by(secret()).await.unwrap());
-    assert_eq!(products.find_one_by_or_fail(secret()).await.unwrap(), row);
+    assert_eq!(products.find_one_or_fail(secret()).await.unwrap(), row);
     assert_eq!(products.find_one_by_id_or_fail(row.id).await.unwrap(), row);
 }
 
@@ -688,11 +689,11 @@ async fn writing_the_rows_that_match() {
     assert_eq!(products.decrement(enough(2), stock, 2).await.unwrap(), 1);
     assert_eq!(products.increment(a(), stock, 10).await.unwrap(), 1);
     assert_eq!(products.increment(a(), stock, -1).await.unwrap(), 1);
-    let row = products.find_one_by_or_fail(a()).await.unwrap();
+    let row = products.find_one_or_fail(a()).await.unwrap();
     assert_eq!((row.stock, row.grade), (12, 3));
     let ratio = product::Column::Ratio;
     assert_eq!(products.increment(a(), ratio, 1.0).await.unwrap(), 1);
-    assert_eq!(products.find_one_by_or_fail(a()).await.unwrap().ratio, None);
+    assert_eq!(products.find_one_or_fail(a()).await.unwrap().ratio, None);
 }
 
 /// OR-53: `save` inserts without a key, and with a key that no row has.
@@ -769,10 +770,7 @@ async fn upserting() {
         ..item("a", 1)
     };
     products.upsert([row], name).await.unwrap();
-    let first = products
-        .find_one_by_or_fail(Condition::all())
-        .await
-        .unwrap();
+    let first = products.find_one_or_fail(Condition::all()).await.unwrap();
     let again = product::ActiveModel {
         id: Set(first.id + 10),
         ..item("a", 9)
@@ -783,7 +781,7 @@ async fn upserting() {
         ..first.clone()
     };
     assert_eq!(
-        products.find().await.unwrap(),
+        products.find_all().await.unwrap(),
         std::slice::from_ref(&expected)
     );
 
@@ -792,7 +790,7 @@ async fn upserting() {
         ..Default::default()
     };
     products.upsert([only_name], name).await.unwrap();
-    assert_eq!(products.find().await.unwrap(), [expected]);
+    assert_eq!(products.find_all().await.unwrap(), [expected]);
 
     let error = products.upsert([item("b", 1)], []).await.unwrap_err();
     assert!(error.to_string().contains("unique key"), "{error}");
@@ -968,7 +966,7 @@ async fn loading_relations() {
         .unwrap();
     let counts: Vec<usize> = loaded.iter().map(Vec::len).collect();
     assert_eq!(counts, [2, 1, 0]);
-    let all = lines.find().await.unwrap();
+    let all = lines.find_all().await.unwrap();
     let parents = all
         .load_one(order::Entity, orders.connection())
         .await
@@ -1029,15 +1027,15 @@ async fn database_with_notes() -> std::sync::Arc<Db> {
 async fn all_of<E: EntityTrait>(
     repository: &Repository<E, MainDb>,
 ) -> pravel::Result<Vec<E::Model>> {
-    repository.find().await
+    repository.find_all().await
 }
 
 /// Reads live and deleted rows through a function that is generic over an entity with soft delete.
 async fn live_and_all<E: SoftDelete>(
     repository: &SoftDeleteRepository<E, MainDb>,
 ) -> pravel::Result<(usize, usize)> {
-    let live = repository.find().await?.len();
-    Ok((live, repository.with_deleted().find().await?.len()))
+    let live = repository.find_all().await?.len();
+    Ok((live, repository.with_deleted().find_all().await?.len()))
 }
 
 /// A row and an entity name the same repository, injected or not, in and outside a transaction.
@@ -1047,9 +1045,12 @@ async fn a_row_and_an_entity_are_the_same_target() {
     let by_row: Repository<user::Model, MainDb> = db.repository();
     let by_entity = db.repository::<user::Entity>();
     let ada = by_row.insert(named("Ada")).await.unwrap();
-    assert_eq!(by_entity.find().await.unwrap(), std::slice::from_ref(&ada));
     assert_eq!(
-        db.repository::<user::Model>().find().await.unwrap(),
+        by_entity.find_all().await.unwrap(),
+        std::slice::from_ref(&ada)
+    );
+    assert_eq!(
+        db.repository::<user::Model>().find_all().await.unwrap(),
         all_of(&by_entity).await.unwrap()
     );
 
@@ -1084,7 +1085,7 @@ async fn soft_delete_takes_a_row_or_an_entity() {
     db.transaction(async |tx| {
         let row = tx.soft_delete_repository::<note::Model>();
         let entity = tx.soft_delete_repository::<note::Entity>();
-        assert_eq!(row.find().await?, entity.find().await?);
+        assert_eq!(row.find_all().await?, entity.find_all().await?);
         assert!(row.restore_by_id(first.id).await?);
         assert_eq!(entity.with_deleted().count().await?, 2);
         assert_eq!(entity.count().await?, 2);
@@ -1145,4 +1146,79 @@ async fn repositories_of_rows_are_injected() {
         .await
         .unwrap();
     assert_eq!(sendable(service.add()).await.unwrap(), (1, 1));
+}
+
+/// QY1 to QY3: `find`, `find_one`, `find_all` and `find_one_or_fail` with each kind of condition, on an empty and a
+/// filled table and in a transaction. An empty `Condition::all()` matches every row, an empty `Condition::any()` none.
+#[tokio::test]
+async fn finding_by_conditions() {
+    let db = database().await;
+    let users: Users = db.repository();
+    let name = |name: &str| user::Column::Name.eq(name);
+    assert!(users.find_all().await.unwrap().is_empty());
+    assert!(users.find(Condition::all()).await.unwrap().is_empty());
+    assert_eq!(users.find_one(name("Ada")).await.unwrap(), None);
+    let error = users.find_one_or_fail(name("Ada")).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<DbErr>(),
+        Some(DbErr::RecordNotFound(_))
+    ));
+
+    let ada = users.insert(named("Ada")).await.unwrap();
+    let bob = users.insert(named("Bob")).await.unwrap();
+    let both = [ada.clone(), bob.clone()];
+    assert_eq!(users.find_all().await.unwrap(), both);
+    assert_eq!(
+        users
+            .find(sea_orm::ExprTrait::or(name("Ada"), name("Bob")))
+            .await
+            .unwrap(),
+        both
+    );
+    assert_eq!(users.find(Condition::all()).await.unwrap(), both);
+    assert!(users.find(Condition::any()).await.unwrap().is_empty());
+    assert_eq!(users.find_one(Condition::any()).await.unwrap(), None);
+    let either = Condition::any().add(name("Bob")).add(name("Eve"));
+    assert_eq!(
+        users.find(either).await.unwrap(),
+        std::slice::from_ref(&bob)
+    );
+    let absent = Condition::all().add_option(None::<Condition>);
+    assert_eq!(users.find(absent).await.unwrap(), both);
+    assert_eq!(users.find_one_or_fail(name("Bob")).await.unwrap(), bob);
+
+    db.transaction(async |tx| {
+        let users = users.with_transaction(tx);
+        assert_eq!(users.find_all().await?.len(), 2);
+        assert_eq!(users.find(name("Ada")).await?, std::slice::from_ref(&ada));
+        assert_eq!(users.find_one(name("Ada")).await?, Some(ada.clone()));
+        assert_eq!(users.find_one_or_fail(name("Ada")).await?, ada.clone());
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+/// QY4: the old names give the result of the new ones, without a warning.
+#[tokio::test]
+#[deny(warnings)]
+async fn the_old_names_are_the_same_as_the_new_ones() {
+    let db = database().await;
+    let users: Users = db.repository();
+    users.insert(named("Ada")).await.unwrap();
+    let name = |name: &str| user::Column::Name.eq(name);
+    for wanted in ["Ada", "Eve"] {
+        assert_eq!(
+            users.find_by(name(wanted)).await.unwrap(),
+            users.find(name(wanted)).await.unwrap()
+        );
+        assert_eq!(
+            users.find_one_by(name(wanted)).await.unwrap(),
+            users.find_one(name(wanted)).await.unwrap()
+        );
+        assert_eq!(
+            users.find_one_by_or_fail(name(wanted)).await.ok(),
+            users.find_one_or_fail(name(wanted)).await.ok()
+        );
+    }
 }

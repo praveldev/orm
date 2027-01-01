@@ -24,7 +24,7 @@ impl Notes {
 
     /// Reads deleted rows.
     pub async fn all() -> pravel::Result<Vec<Note>> {
-        self.with_deleted().find().await
+        self.with_deleted().find_all().await
     }
 }
 

@@ -12,8 +12,9 @@ workspace = true
 # it can show.
 # Dev-dependencies, as the library of this package is empty.
 [dev-dependencies]
-pravel.workspace = true
-pravel-orm = { workspace = true, features = ["sqlite"] }
+# `global` for GL11; `with-chrono` is the only type of a column that the rows of `tests/json.rs` need.
+pravel = { workspace = true, features = ["global"] }
+pravel-orm = { workspace = true, features = ["sqlite", "with-chrono"] }
 # Tests create applications without `#[pravel::main]`, which this crate allows.
 pravel-testing.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

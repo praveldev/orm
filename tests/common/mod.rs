@@ -199,7 +199,7 @@ pub fn named(name: &str) -> user::ActiveModel {
 
 /// Returns the names of all users, in the order of their keys.
 pub async fn names(db: &Db) -> Vec<String> {
-    let mut users = db.repository::<user::Entity>().find().await.unwrap();
+    let mut users = db.repository::<user::Entity>().find_all().await.unwrap();
     users.sort_by_key(|user| user.id);
     users.into_iter().map(|user| user.name).collect()
 }

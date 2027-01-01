@@ -31,7 +31,7 @@ impl Tags {
     /// Has one too.
     #[misspelt_too]
     pub async fn all() -> Result<Vec<User>> {
-        self.find().await
+        self.find_all().await
     }
 }
 

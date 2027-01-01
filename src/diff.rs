@@ -495,7 +495,7 @@ impl Existing<'_> {
             } else if spec.nullable == Some(false) && spec.default.is_none() {
                 Some(
                     "the entity requires it and has no default, and the table may have rows. Add \
-                     `#[sea_orm(default_value = ..)]` to the field and generate again, or make it an `Option`",
+                     `#[column(default = ..)]` to the field and generate again, or make it an `Option`",
                 )
             } else {
                 None
@@ -537,7 +537,7 @@ impl Existing<'_> {
                 .any(|column| self.same(&column.get_column_name(), &found.name));
             if !is_kept && !self.renamed.contains_key(&found.name) {
                 let hint = if added {
-                    ". When a new column is this one under another name, put `#[sea_orm(renamed_from = \"..\")]` on \
+                    ". When a new column is this one under another name, put `#[column(renamed_from = \"..\")]` on \
                      its field and generate again"
                 } else {
                     ""

@@ -1,0 +1,23 @@
+error: write a setting with its name: `#[column(type = "text")]`
+  --> tests/ui/cl_x3_no_name.rs:10:14
+   |
+10 |     #[column("text")]
+   |              ^^^^^^
+
+error: write a setting with its name: `#[column(type = "text")]`
+  --> tests/ui/cl_x3_no_name.rs:12:14
+   |
+12 |     #[column(a::b = 1)]
+   |              ^^^^^^^^
+
+error: write a setting with its name: `#[column(type = "text")]`
+  --> tests/ui/cl_x3_no_name.rs:14:20
+   |
+14 |     #[column(index,, name = "n")]
+   |                    ^
+
+error: write a setting with its name: `#[column(type = "text")]`
+  --> tests/ui/cl_x3_no_name.rs:16:16
+   |
+16 |     #[column = "text"]
+   |                ^^^^^^

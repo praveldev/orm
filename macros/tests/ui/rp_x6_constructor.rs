@@ -35,7 +35,7 @@ impl Users {
 
     /// Returns all users. Compiles.
     pub async fn all() -> Result<Vec<User>> {
-        self.find().await
+        self.find_all().await
     }
 }
 

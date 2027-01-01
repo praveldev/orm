@@ -3,3 +3,9 @@ error: `#[primary_key]` cannot be inside `#[cfg_attr]`: write the field twice, e
   |
 8 |     #[cfg_attr(all(), primary_key)]
   |                       ^^^^^^^^^^^
+
+error: `#[column]` cannot be inside `#[cfg_attr]`: write the field twice, each under its own `#[cfg]`, or the entity by hand
+  --> tests/ui/en_x28_conditional.rs:10:23
+   |
+10 |     #[cfg_attr(all(), column(name = "mail"))]
+   |                       ^^^^^^^^^^^^^^^^^^^^^

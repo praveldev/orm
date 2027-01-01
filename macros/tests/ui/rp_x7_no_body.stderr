@@ -10,7 +10,8 @@ error[E0599]: no method named `fnd` found for reference `&Users<__PravelConnecti
 24 |         self.fnd().await
    |              ^^^
    |
-help: there is a method `find` with a similar name
+help: there is a method `find` with a similar name, but with different arguments
+  --> $WORKSPACE/src/repository.rs
    |
-24 |         self.find().await
-   |               +
+   |     pub async fn find(&self, condition: impl IntoCondition) -> Result<Vec<E::Model>> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

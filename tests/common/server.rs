@@ -73,15 +73,15 @@ async fn count(db: &Database<ServerDb>) -> u64 {
 pub async fn repository_methods(db: Arc<Database<ServerDb>>) {
     let users: Repository<user::Entity, ServerDb> = db.repository();
     let name = |name: &str| user::Column::Name.eq(name);
-    assert!(users.find().await.unwrap().is_empty());
+    assert!(users.find_all().await.unwrap().is_empty());
     let ada = users.insert(named("Ada")).await.unwrap();
     let bob = users.insert(named("Bob")).await.unwrap();
-    assert_eq!(users.find().await.unwrap().len(), 2);
+    assert_eq!(users.find_all().await.unwrap().len(), 2);
     assert_eq!(
-        users.find_by(name("Bob")).await.unwrap(),
+        users.find(name("Bob")).await.unwrap(),
         std::slice::from_ref(&bob)
     );
-    assert_eq!(users.find_one_by(name("Eve")).await.unwrap(), None);
+    assert_eq!(users.find_one(name("Eve")).await.unwrap(), None);
     assert_eq!(
         users.find_one_by_id(ada.id).await.unwrap(),
         Some(ada.clone())

@@ -1,23 +1,17 @@
-error[E0599]: the method `find` exists for reference `&Repository<user::Model, MainDb, DatabaseConnection, LiveRows>`, but its trait bounds were not satisfied
+error[E0599]: the method `find_all` exists for reference `&Repository<user::Model, MainDb, DatabaseConnection, LiveRows>`, but its trait bounds were not satisfied
   --> tests/ui/en_x16_no_delete_date.rs:17:19
    |
  9 | #[entity("users")]
    | ------------------ doesn't satisfy `user::Entity: SoftDelete`
 ...
-17 |     let _ = users.find().await;
-   |                   ^^^^ this is an associated function, not a method
+17 |     let _ = users.find_all().await;
+   |                   ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
    |
   ::: $WORKSPACE/src/soft_delete.rs
    |
    | pub struct LiveRows;
    | ------------------- doesn't satisfy `LiveRows: RowScope<user::Entity>`
    |
-   = note: found the following associated functions; to be used as methods, functions must have a `self` parameter
-note: the candidate is defined in the trait `pravel_orm::prelude::EntityTrait`
-  --> $CARGO/sea-orm-$VERSION/src/entity/base_entity.rs
-   |
-   |     fn find() -> Select<Self> {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: the following trait bounds were not satisfied:
            `user::Entity: SoftDelete`
            which is required by `LiveRows: RowScope<user::Entity>`
@@ -26,11 +20,6 @@ note: the trait `SoftDelete` must be implemented
    |
    | pub trait SoftDelete: EntityTrait {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: use associated function syntax instead
-   |
-17 -     let _ = users.find().await;
-17 +     let _ = Repository::<user::Model, MainDb, DatabaseConnection, LiveRows>::find().await;
-   |
 
 error[E0277]: `user::Entity` has no column for soft delete
   --> tests/ui/en_x16_no_delete_date.rs:18:41

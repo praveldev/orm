@@ -14,7 +14,7 @@ struct User {
 
 /// Cannot hide deleted rows.
 async fn find(users: &SoftDeleteRepository<User, MainDb>, db: &Database<MainDb>) {
-    let _ = users.find().await;
+    let _ = users.find_all().await;
     let _ = db.soft_delete_repository::<User>();
 }
 

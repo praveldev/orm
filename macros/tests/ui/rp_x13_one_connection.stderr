@@ -13,5 +13,5 @@ help: there is a method `find_one_with` with a similar name, but with different 
 error[E0599]: no method named `with_deleted` found for reference `&Notes<__PravelConnection>` in the current scope
   --> tests/ui/rp_x13_one_connection.rs:27:14
    |
-27 |         self.with_deleted().find().await
+27 |         self.with_deleted().find_all().await
    |              ^^^^^^^^^^^^ method not found in `&Notes<__PravelConnection>`

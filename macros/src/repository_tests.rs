@@ -36,7 +36,7 @@ fn a_block_becomes_a_class() {
         impl UsersRepository {
             const PAGE: u64 = 20;
             /// Returns all.
-            pub async fn all() -> Result<Vec<User>> { self.find().await }
+            pub async fn all() -> Result<Vec<User>> { self.find_all().await }
             fn page() -> u64 { Self::PAGE }
         }
     });
@@ -94,7 +94,7 @@ fn a_block_becomes_a_class() {
         impl<__PravelConnection: ::pravel_orm::sea_orm::ConnectionTrait> UsersRepository<__PravelConnection> {
             const PAGE: u64 = 20;
             /// Returns all.
-            pub async fn all(&self) -> Result<Vec<User>> { self.find().await }
+            pub async fn all(&self) -> Result<Vec<User>> { self.find_all().await }
             fn page() -> u64 { Self::PAGE }
         }
     };
@@ -167,7 +167,7 @@ fn wrong_items_are_left_out() {
             fn new() -> Self { Self }
             pub async fn find_by_email(email: &str) -> Result<User>;
             #[misspelt]
-            pub async fn all() -> Result<Vec<User>> { self.find().await }
+            pub async fn all() -> Result<Vec<User>> { self.find_all().await }
         }
     });
     assert_eq!(errors(&output), 5, "{output}");
@@ -202,7 +202,7 @@ fn a_stand_in() {
         #[cfg(unix)]
         impl Users {
             fn all() {
-                self.find()
+                self.find_all()
             }
         }
     );

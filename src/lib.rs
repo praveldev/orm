@@ -8,6 +8,7 @@
 //! | `Repository.extend({ .. })`, `@EntityRepository` | [`macro@repository`] |
 //! | `DataSource` | [`Database<O>`] |
 //! | `dataSource.transaction(..)`, `QueryRunner` | [`Database::transaction`], [`Database::begin`] and [`Transaction`] |
+//! | `find()`, `find({ where })`, `findOne({ where })` | [`Repository::find_all`], [`Repository::find`] and [`Repository::find_one`] |
 //! | `find({ where, order, skip, take })`, `findAndCount` | [`Repository::find_with`] and [`Repository::find_and_count`] with [`FindOptions`] |
 //! | `manager.getRepository(User)` | [`Transaction::repository`] |
 //! | `@DeleteDateColumn`, `softDelete`, `restore`, `withDeleted` | [`SoftDelete`] and [`SoftDeleteRepository`] |
@@ -26,7 +27,8 @@
 //! entity starts with `use pravel_orm::prelude::*;`, see [`prelude`], and the rest of SeaORM is at
 //! [`pravel_orm::sea_orm`](sea_orm). The types of columns are cargo features of this crate with the names of
 //! SeaORM: `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal` and `with-bigdecimal`; `mock`
-//! brings `MockDatabase` for tests. None is on by default. A column type implements serde only with `with-json` too.
+//! brings `MockDatabase` for tests. None is on by default. `with-json` of SeaORM is always on, so that a row with such a
+//! type is written as JSON. `openapi` gives each row of [`macro@entity`] a schema.
 //!
 //! Nothing changes the tables unless the options ask for it. Write migrations in Rust with the cargo feature
 //! `migrations` and the module `migrations`, or run any other tool with [`OrmOptions::migrations_run`]. For
@@ -159,6 +161,32 @@ mod synchronize;
 mod target;
 mod transaction;
 mod write;
+
+/// What the code that the macros write names. It is not part of the API.
+#[doc(hidden)]
+pub mod __private {
+    /// The schemars of `pravel-openapi`, which `#[entity]` derives `JsonSchema` through. Naming it here loads that
+    /// crate into every crate with a row, so that handlers find the schemas without a `use` of their own.
+    /// By hand: depend on `schemars`, derive it, and write `use pravel_openapi as _;`.
+    #[cfg(feature = "openapi")]
+    pub use pravel_openapi::schemars;
+
+    /// The type of a field of a row that is written as JSON. It exists for its message, which names `#[exclude]` where
+    /// the error of serde proposes a derive.
+    #[diagnostic::on_unimplemented(
+        message = "`{Self}` cannot be written as JSON. When no answer may show it, write `#[exclude]` on the field; \
+                   otherwise put `#[interface]` on the type",
+        label = "not written as JSON"
+    )]
+    pub trait WrittenAsJson {}
+
+    #[diagnostic::do_not_recommend]
+    impl<T: pravel::serde::Serialize + ?Sized> WrittenAsJson for T {}
+
+    /// Compiles only for a type that is written as JSON. `#[entity]` calls it for each field without `#[exclude]`. By
+    /// hand there is nothing to write: the derive of `Serialize` checks the same.
+    pub const fn written_as_json<T: WrittenAsJson + ?Sized>() {}
+}
 
 /// What the file of an entity needs, and what a service needs to change rows: `use pravel_orm::prelude::*;`. It
 /// corresponds to the imports from `typeorm`, such as `import { Column, Entity } from 'typeorm'`.

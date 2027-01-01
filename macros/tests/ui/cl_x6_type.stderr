@@ -1,0 +1,23 @@
+error: the type of the field gives the type of the column. `type` takes `text`, `char(3)`, `varchar(40)`, `decimal(16, 4)` and `jsonb`; any other is `#[sea_orm(column_type = "..")]`
+  --> tests/ui/cl_x6_type.rs:10:21
+   |
+10 |     #[column(type = "txet")]
+   |                     ^^^^^^
+
+error: the type of the field gives the type of the column. `type` takes `text`, `char(3)`, `varchar(40)`, `decimal(16, 4)` and `jsonb`; any other is `#[sea_orm(column_type = "..")]`
+  --> tests/ui/cl_x6_type.rs:12:21
+   |
+12 |     #[column(type = "TEXT")]
+   |                     ^^^^^^
+
+error: the type of the field gives the type of the column. `type` takes `text`, `char(3)`, `varchar(40)`, `decimal(16, 4)` and `jsonb`; any other is `#[sea_orm(column_type = "..")]`
+  --> tests/ui/cl_x6_type.rs:14:21
+   |
+14 |     #[column(type = "varchar")]
+   |                     ^^^^^^^^^
+
+error: the type of the field gives the type of the column. `type` takes `text`, `char(3)`, `varchar(40)`, `decimal(16, 4)` and `jsonb`; any other is `#[sea_orm(column_type = "..")]`
+  --> tests/ui/cl_x6_type.rs:16:21
+   |
+16 |     #[column(type = "decimal(16)")]
+   |                     ^^^^^^^^^^^^^

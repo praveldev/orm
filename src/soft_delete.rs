@@ -30,8 +30,9 @@ pub trait SoftDelete: EntityTrait {
     /// The column with the time of the deletion.
     const DELETED_AT: Self::Column;
 
-    /// Starts a query of SeaORM for the rows that are not deleted. Use it in place of `find()` where no repository
-    /// hides them: `orders.load_many(OrderItem::find_not_deleted(), db)`. TypeORM does this by itself in `find`.
+    /// Starts a query of SeaORM for the rows that are not deleted. Use it where no repository hides them, in place of
+    /// `find_all()` of a row or `find()` of an entity: `orders.load_many(OrderItem::find_not_deleted(), db)`. TypeORM
+    /// does this by itself in `find`.
     fn find_not_deleted() -> Select<Self> {
         Self::find().filter(Self::DELETED_AT.is_null())
     }

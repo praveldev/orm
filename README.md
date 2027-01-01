@@ -8,13 +8,13 @@
 
 > **Status: in development and not ready for production.** `pravel-orm` is an extension of [Pravel](https://github.com/praveldev/pravel), a Rust framework with the structure of NestJS. Its API may change before 1.0.
 
-`pravel-orm` is the counterpart of `@nestjs/typeorm`, on [SeaORM](https://www.sea-ql.org/SeaORM/). Every Rust block on this page is a doctest, on SQLite in memory, but the file of the [migration commands](#migration-commands), which needs your application: the documentation of `cli::Cli` has it as one. The crate is also tested with PostgreSQL 17. **It has never been run against MySQL.**
+`pravel-orm` is the counterpart of `@nestjs/typeorm`, on [SeaORM](https://www.sea-ql.org/SeaORM/). Every Rust block on this page is a doctest, on SQLite in memory, but the file of the [migration commands](#migration-commands), which needs your application: the documentation of `cli::Cli` has it as one. The crate is also tested with PostgreSQL 17. **For MySQL 8.4 there is only a small suite.**
 
 ```toml
-pravel-orm = { version = "0.2.0", features = ["postgres", "tls", "migrations"] }
+pravel-orm = { version = "0.3.0", features = ["postgres", "tls", "migrations"] }
 ```
 
-No database is on by default: choose `postgres`, `mysql` or `sqlite`, and `tls` for encrypted connections. The other features are those of SeaORM for column types, `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal` and `with-bigdecimal`, and `mock` for `MockDatabase` in tests; none is on by default. A column type implements serde only with `with-json` too. **For a database on another machine, write `?sslmode=verify-full`** in the URL of PostgreSQL (`ssl-mode=verify_identity` for MySQL): without it the driver may connect without checking who answers.
+No database is on by default: choose `postgres`, `mysql` or `sqlite`, and `tls` for encrypted connections. The other features are those of SeaORM for column types, `with-chrono`, `with-time`, `with-uuid`, `with-json`, `with-rust_decimal` and `with-bigdecimal`, `openapi` for a schema of each row, and `mock` for `MockDatabase` in tests; none is on by default. `with-json` of SeaORM is always on, so a column of a time or of a `Uuid` can be written as JSON; the feature `with-json` stays for the applications that name it. **For a database on another machine, write `?sslmode=verify-full`** in the URL of PostgreSQL (`ssl-mode=verify_identity` for MySQL): without it the driver may connect without checking who answers.
 
 **Inside `transaction`, each repository needs `with_transaction(tx)`.** One without it uses another connection: it does not see the changes, and they are not rolled back. With one connection, as in SQLite, it waits and fails. The compiler cannot see this.
 
@@ -22,7 +22,7 @@ No database is on by default: choose `postgres`, `mysql` or `sqlite`, and `tls` 
 
 ## Entities, repositories, a transaction
 
-The application declares no `sea-orm`: `use pravel_orm::prelude::*;` is enough for the file of an entity. For a SeaORM feature that is not forwarded, declaring `sea-orm` 2.x yourself still works. `Value` is in both `pravel::prelude` and `pravel_orm::prelude`: a file that imports both and uses the name also needs `use pravel::Value;` or `use pravel_orm::sea_orm::Value;`.
+The application declares no `sea-orm`, `serde` or `schemars`: `use pravel_orm::prelude::*;` is enough for the file of an entity. For a SeaORM feature that is not forwarded, declaring `sea-orm` 2.x yourself still works. `Value` is in both `pravel::prelude` and `pravel_orm::prelude`: a file that imports both and uses the name also needs `use pravel::Value;` or `use pravel_orm::sea_orm::Value;`.
 
 The examples of this page need the features `sqlite`, `synchronize` and `migrations`; the last one brings `with-chrono`.
 
@@ -114,6 +114,8 @@ async fn main() -> Result<(), AppError> {
 }
 ```
 
+To give every module the database, put `#[global]` on a module of your own around `OrmModule<MainDb>` (feature `global` of `pravel`): `#[global] #[module(imports = [OrmModule<MainDb>], exports = [Database<MainDb>])] pub struct DatabaseModule;`, listed in the root. No module then imports `OrmModule<MainDb>` itself: two sources of one provider do not compile.
+
 ## Entities
 
 An entity can also be written [by hand](#an-entity-by-hand).
@@ -173,8 +175,8 @@ async fn main() -> pravel::Result<()> {
 |---|---|
 | `User` as a type | the row: `Repository<User, MainDb>`, `Result<User>`, `impl User { .. }` |
 | `User` as a value | the entity: `schema.register(User)`, `find_related(User)`, `left_join(User)` |
-| `user::Column::Name`, `user::ActiveModel`, `user::Relation` | the module beside it, named after the struct. Another file imports both: `use crate::user_entity::{User, user};` |
-| `User::find()`, `User::find_by_id(id)`, `Note::find_not_deleted()` | the start of a query of SeaORM, which ends with `.all(db.connection())` or `.one(..)` |
+| `user::Name`, `user::ActiveModel`, `user::Relation` | the module beside it, named after the struct. Another file imports both: `use crate::user_entity::{User, user};` |
+| `User::find(condition)`, `User::find_all()`, `User::find_by_id(id)`, `Note::find_not_deleted()` | the start of a query of SeaORM, which ends with `.all(db.connection())` or `.one(..)` |
 
 The attributes:
 
@@ -188,21 +190,148 @@ The attributes:
 | `#[delete_date]` | `@DeleteDateColumn()` | for `SoftDeleteRepository`; an `Option` of a time |
 | `#[belongs_to(User, to = id, on_delete = Cascade, on_update = Cascade)]` | `@ManyToOne`, with `@OneToMany` of the other side | on the column with the key. Only the target is required. `Cascade`, `SetNull` (needs `Option<..>`), `Restrict`, `NoAction` or `SetDefault` |
 | `#[belongs_to(User, related = false)]` | | the relation without `find_related`, see below |
-| `#[sea_orm(column_name = "..", column_type = "Text", default_value = 0, indexed)]` | `@Column({ .. })` | any setting of SeaORM |
+| `#[column(name = "..", type = "text", default = 0, index)]` | `@Column({ .. })` | the [settings of a column](#settings-of-a-column) |
+| `#[exclude]` | `@Exclude()` | the column is never in the JSON: see [the row as JSON](#the-row-as-json) |
+| `#[expose(name = "..")]`, `#[entity("users", camel_case)]` | `@Expose({ name })` | the name in the JSON; the columns keep theirs |
+| `#[sea_orm(..)]` | | any setting of SeaORM that `#[column]` does not have, such as `extra` |
 | `#[sea_orm(schema_name = "app")]` on the struct | `schema: 'app'` | the schema; a dot in the name of the table is an error |
 | `#[entity("users", hooks)]`, `#[entity(hooks)]` | `@BeforeInsert()` and the like | you write `impl ActiveModelBehavior` |
 
 What to know:
 
-- **`User::find()`, `find_by_id`, `find_related`, joins and `Repository<Note, _>` return deleted rows too**, where TypeORM hides them. `Note::find_not_deleted()` and `SoftDeleteRepository<Note, _>` leave them out. `delete_by_id`, `.delete(db)` of SeaORM and `on_delete = Cascade` remove rows for good, also with a `#[delete_date]`.
+- **`User::find(..)`, `find_all()`, `find_by_id`, `find_related`, joins and `Repository<Note, _>` return deleted rows too**, where TypeORM hides them. `Note::find_not_deleted()` and `SoftDeleteRepository<Note, _>` leave them out. `delete_by_id`, `.delete(db)` of SeaORM and `on_delete = Cascade` remove rows for good, also with a `#[delete_date]`.
 - `Clone`, `Debug` and `PartialEq` are derived. Write other derives **below** `#[entity]`.
 - `ChronoDateTimeUtc` needs the feature `with-chrono`.
-- One `#[belongs_to]` is enough for both directions; there is no `#[has_many]`. **Two fields to one table**, and a field that refers to its own table, have no `find_related`: use the relation, which is named after the field without `_id`: `Category::find().join(JoinType::InnerJoin, category::Relation::Parent.def())`, with `pravel_orm::sea_orm::{JoinType, QuerySelect, RelationTrait}`. With `related = false` on one of two fields, `find_related` uses the other.
+- One `#[belongs_to]` is enough for both directions; there is no `#[has_many]`. **Two fields to one table**, and a field that refers to its own table, have no `find_related`: use the relation, which is named after the field without `_id`: `Category::find_all().join(JoinType::InnerJoin, category::Relation::Parent.def())`, with `pravel_orm::sea_orm::{JoinType, QuerySelect, RelationTrait}`. With `related = false` on one of two fields, `find_related` uses the other.
 - `Repository<User, MainDb>` and `Repository<user::Entity, MainDb>` are two providers: write the row everywhere.
-- Your own functions cannot be called `find`, `find_by_id` or, with a `#[delete_date]`, `find_not_deleted` (E0592).
+- Your own functions cannot be called `find`, `find_all`, `find_by_id` or, with a `#[delete_date]`, `find_not_deleted` (E0592).
 - An entity belongs at the level of a module, not inside a function. Two entities may share a file.
 - A target in another crate is written as its entity: `#[belongs_to(user::Entity)]`.
 - `Model`, `Entity`, `Column` and the like are names of the generated module: for a type of yours called so, write `self::Model`.
+
+### The row as JSON
+
+A row can be returned by a handler as it is, with nothing to derive. **Put `#[exclude]` on every field that no answer may show.**
+
+NestJS:
+
+```ts
+@Entity('users')
+export class User {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() firstName: string;
+  @Exclude() @Column() passwordHash: string;
+}
+```
+
+pravel:
+
+```rust
+use pravel::prelude::*;
+use pravel_orm::prelude::*;
+use pravel_orm::{Database, OrmModule, OrmOptions, Repository};
+
+/// The hash of a password. It cannot be written as JSON, so a forgotten `#[exclude]` does not compile.
+#[derive(Clone, PartialEq, Eq, DeriveValueType)]
+pub struct PasswordHash(pub String);
+
+impl std::fmt::Debug for PasswordHash {
+    /// Writes `***`, so that the hash cannot get into a log: the row derives `Debug`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+/// A row of `users`, and what the route answers: `{ "id": 1, "firstName": "Ada" }`.
+#[entity("users", camel_case)]
+pub struct User {
+    #[primary_key]
+    pub id: i64,
+    pub first_name: String,
+    #[exclude]
+    pub password_hash: PasswordHash,
+}
+
+/// Names the database.
+pub struct MainDb;
+
+impl ModuleOptions for MainDb {
+    type Options = OrmOptions;
+    type Imports = ();
+
+    /// Returns a database in memory with the table.
+    async fn create((): ()) -> Result<OrmOptions> {
+        Ok(OrmOptions::new("sqlite::memory:").synchronize(|schema| schema.register(User)))
+    }
+}
+
+/// Serves `/users`.
+#[controller("users")]
+impl UsersController {
+    fn constructor(users: Repository<User, MainDb>);
+
+    /// Lists the users. Fails when the database does.
+    #[get]
+    pub async fn find_all() -> Result<Vec<User>> {
+        Ok(self.users.find_all().await?)
+    }
+}
+
+/// Keeps the users.
+#[module(
+    imports = [OrmModule<MainDb>],
+    controllers = [UsersController],
+    providers = [Repository<User, MainDb>],
+)]
+pub struct UsersModule;
+
+fn main() {}
+```
+
+- `#[exclude]` leaves the field out of the JSON and of the schema of OpenAPI. The column is read and written as before, and its type needs no `Serialize`.
+- **Nothing warns about a secret in a `String`.** Look at each field of an entity, and give a secret a type of its own that is not `Serialize`: without `#[exclude]` the compiler then says ``cannot be written as JSON``.
+- `#[exclude]` on the struct, below `#[entity]`, means that the row is never an answer. A `#[derive(Serialize)]` beside it does not compile: remove the derive. An `impl Serialize` that you write by hand does.
+- `#[exclude]` does not cover `{:?}` of the row, `into_json()` of SeaORM, a DTO that copies the field, or a `#[serde(into = ..)]` on the struct whose other type takes it.
+- A field whose type is your own, such as an enum with `DeriveActiveEnum`, takes `#[interface]`, or `#[exclude]` on the field.
+- A row is not read from a body. For that, write `#[dto(request, response)]` below `#[entity]`, from [pravel-validation](https://github.com/praveldev/validation); a DTO of its own is usually better.
+
+### Settings of a column
+
+A field without settings needs no attribute, and `Option<..>` makes a column nullable.
+
+```ts
+@Column({ name: 'full_name', type: 'varchar', length: 40 }) name: string;
+@Column({ type: 'timestamptz', default: () => 'now()' }) createdAt: Date;
+```
+
+```rust
+use pravel_orm::prelude::*;
+
+/// One product.
+#[entity("products")]
+pub struct Product {
+    #[primary_key]
+    pub id: i64,
+    #[column(name = "full_name", type = "varchar(40)")]
+    pub name: String,
+    #[column(type = "text", default = "")]
+    pub notes: String,
+    #[column(default = 0, index)]
+    pub stock: i64,
+    #[column(default = now())]
+    pub created_at: ChronoDateTimeUtc,
+}
+
+fn main() {}
+```
+
+`#[column(..)]` takes `name`, `type` (`text`, `char(3)`, `varchar(40)`, `decimal(16, 4)`, `jsonb`), `default`, `comment`, `index`, `unique = "group"` and `renamed_from`. **A `default` in quotes is a text, and one without quotes is SQL**: `now()`, `CURRENT_TIMESTAMP`, `CURRENT_DATE`, `CURRENT_TIME`, or `sql("..")` for anything longer. `comment` reaches the database on MySQL only. In an entity written by hand, these are the `#[sea_orm(..)]` settings of SeaORM.
+
+**MySQL takes no value as the default of `text` and `jsonb`** (error 1101), but it takes SQL, as the other databases do: `default = sql("''")` and `default = sql("'{}'")`.
+
+### Columns in queries
+
+`user::Name` is the constant for `user::Column::Name`, which `#[entity]` writes for each column; by hand it is `pub const Name: Column = Column::Name;`. Use the long form in a `match`, for an entity by hand, and for a column called `entity`, `model`, `some`, `none` or `ok`. SeaORM does not compile with a field called `err`: give it another name, and keep that of the database with `#[column(name = "err")]`. Do not write `use user::*;`.
 
 ### Two tables that refer to each other
 
@@ -332,6 +461,8 @@ mod note {
 fn main() {}
 ```
 
+`user::Entity::find()` of such an entity takes no argument: narrow it with `.filter(condition)`.
+
 A repository takes such an entity as well: `Repository<User, MainDb>`, whose rows are `user::Model`. For soft delete, add `impl SoftDelete for User { const DELETED_AT: user::Column = user::Column::DeletedAt; }`.
 
 A many-to-many is a table with two `#[belongs_to]`, and by hand:
@@ -355,11 +486,13 @@ The reason: the compiler finds a renamed column in 1 and 2, the values are alway
 
 | TypeORM | Method of the repository |
 |---|---|
-| `find()`, `findBy`, `findOneBy` | `find()`, `find_by(filter)`, `find_one_by(filter)`, `find_one_by_id(id)` |
+| `find()` | `find_all()` |
+| `find({ where })`, `findBy` | `find(condition)` |
+| `findOne({ where })`, `findOneBy` | `find_one(condition)`, `find_one_by_id(id)` |
 | `find({ where, order, skip, take })`, `findOne({ .. })` | `find_with(options)`, `find_one_with(options)` with `FindOptions` |
 | `findAndCount` | `find_and_count(options)` |
 | `find({ select })` | `find_as::<T>(options)`, `find_one_as::<T>(options)` |
-| `findOneByOrFail` | `find_one_by_or_fail(filter)`, `find_one_by_id_or_fail(id)`: 404 with `OrmExceptionFilter` |
+| `findOneOrFail`, `findOneByOrFail` | `find_one_or_fail(condition)`, `find_one_by_id_or_fail(id)`: 404 with `OrmExceptionFilter` |
 | `existsBy`, `count`, `countBy` | `exists_by(filter)`, `count()`, `count_by(filter)` |
 | `sum`, `average`, `minimum`, `maximum` | `sum::<i64>(column, filter)`, `average`, `minimum`, `maximum` |
 | `insert`, `save` | `insert(row)`, `insert_many(rows)`, `save(row)` |
@@ -371,6 +504,8 @@ The reason: the compiler finds a renamed column in 1 and 2, the values are alway
 | `softDelete`, `restore`, `withDeleted` | those of [`SoftDeleteRepository`](#soft-delete) |
 | `lock: { mode: 'pessimistic_write' }` | `find_one_by_with_lock(filter, LockMode::..)`, in a transaction |
 | `Repository.extend({ .. })`, `@EntityRepository` | [`#[repository]`](#a-repository-of-your-own) |
+
+A condition is an expression, `user::Name.eq("Ada")`, also joined with `.and(..)` and `.or(..)`, or `Condition::all()` / `Condition::any()` with `.add(..)` and `.add_option(..)`. **An empty `Condition::all()` matches every row**, and an empty `Condition::any()` none: check a filter that comes from a request. The same names start a query of SeaORM on the row, `User::find(condition)` and `User::find_all()`, which ends with `.all(db)` or `.one(db)`. `find_by`, `find_one_by` and `find_one_by_or_fail` go on working, and mean the same as `find`, `find_one` and `find_one_or_fail`.
 
 This example uses no modules, and has no line of SQL:
 
@@ -420,39 +555,39 @@ async fn main() -> pravel::Result<()> {
     // `ON CONFLICT`: adds Ada and Eve, and then changes the credit of Ada.
     for (name, credit) in [("Ada", 1), ("Eve", 5), ("Ada", 3)] {
         let row = user::ActiveModel { name: Set(name.to_owned()), credit: Set(credit), ..Default::default() };
-        users.upsert([row], [user::Column::Name]).await?;
+        users.upsert([row], [user::Name]).await?;
     }
     // Takes 2 of the credit only when there is enough. 0 means that there was not.
-    let enough = Condition::all().add(user::Column::Name.eq("Ada")).add(user::Column::Credit.gte(2));
-    assert_eq!(users.decrement(enough, user::Column::Credit, 2_i64).await?, 1);
-    assert_eq!(users.sum::<i64>(user::Column::Credit, Condition::all()).await?, Some(6));
+    let enough = Condition::all().add(user::Name.eq("Ada")).add(user::Credit.gte(2));
+    assert_eq!(users.decrement(enough, user::Credit, 2_i64).await?, 1);
+    assert_eq!(users.sum::<i64>(user::Credit, Condition::all()).await?, Some(6));
 
-    let page = FindOptions::new().filter(user::Column::Credit.gt(0)).order_by_desc(user::Column::Credit).take(1);
+    let page = FindOptions::new().filter(user::Credit.gt(0)).order_by_desc(user::Credit).take(1);
     let (first, total) = users.find_and_count(page).await?;
     assert!(total == 2 && first.iter().all(|user| user.name == "Eve"));
 
     // Two writes that belong together.
     db.transaction(async |tx| {
-        let ada = users.with_transaction(tx).find_one_by_or_fail(user::Column::Name.eq("Ada")).await?;
+        let ada = users.with_transaction(tx).find_one_or_fail(user::Name.eq("Ada")).await?;
         notes.with_transaction(tx).insert(note::ActiveModel { user_id: Set(ada.id), ..Default::default() }).await
     })
     .await?;
 
     // A join with a group is a query of SeaORM.
-    let authors: Vec<Author> = User::find()
+    let authors: Vec<Author> = User::find_all()
         .select_only()
-        .column(user::Column::Name)
-        .column_as(note::Column::Id.count(), "notes")
+        .column(user::Name)
+        .column_as(note::Id.count(), "notes")
         .left_join(Note)
-        .group_by(user::Column::Id)
+        .group_by(user::Id)
         .into_model()
         .all(users.connection())
         .await?;
     assert!(authors.iter().all(|author| (author.name == "Ada") == (author.notes == 1)));
 
     // The users that have a note, where SQL would say `EXISTS`: a filter with a subquery.
-    let writers = Note::find().select_only().column(note::Column::UserId).into_query();
-    assert_eq!(users.count_by(user::Column::Id.in_subquery(writers)).await?, 1);
+    let writers = Note::find_all().select_only().column(note::UserId).into_query();
+    assert_eq!(users.count_by(user::Id.in_subquery(writers)).await?, 1);
     Ok(())
 }
 ```
@@ -523,7 +658,7 @@ async fn main() -> pravel::Result<()> {
 ```
 
 - `insert(dto)` and `update_by_id(id, dto)` need `#[derive(DeriveIntoActiveModel)]` and `#[sea_orm(active_model = "user::ActiveModel")]` on the DTO. Without them the compiler says that the DTO does not implement `IntoActiveModel` (E0277).
-- A `None` in the DTO is not written, and with serde a JSON `null` and a missing field are both `None`: neither sets a column to `NULL`. For that, pass an active model with `nickname: Set(None)`.
+- A `None` in the DTO is not written, and a JSON `null` and a missing field are both `None`: neither sets a column to `NULL`. For that, pass an active model with `nickname: Set(None)`.
 - The row is that of the `id` argument; a key inside the changes is ignored.
 - Changes that are all `None` send no `UPDATE`, run no hook and return the row as it is.
 - Without the row, `update_by_id` and the `_or_fail` methods fail with `DbErr::RecordNotFound`, ``no row of `users` matches``, which `OrmExceptionFilter` answers with 404. A unique violation is 409.
@@ -537,7 +672,7 @@ async fn main() -> pravel::Result<()> {
 
 Business rules, other providers and transactions stay in services. To hide deleted rows, [`SoftDeleteRepository<Note, MainDb>`](#soft-delete) in a service is enough.
 
-**The class is no filter for every read.** All other methods of `Repository` can still be called on it: with a `find()` of your own that returns the rows of one tenant, `find_by`, `count`, `find_one_by_id` and the writes still reach the rows of the others.
+**The class is no filter for every read.** All other methods of `Repository` can still be called on it: with a `find_all()` of your own that returns the rows of one tenant, `find`, `count`, `find_one_by_id` and the writes still reach the rows of the others.
 
 NestJS:
 
@@ -580,18 +715,18 @@ pub struct Note {
 impl UsersRepository {
     /// Returns the active users, by name.
     pub async fn find_active() -> Result<Vec<User>> {
-        let options = FindOptions::new().filter(user::Column::Active.eq(true)).order_by_asc(user::Column::Name);
+        let options = FindOptions::new().filter(user::Active.eq(true)).order_by_asc(user::Name);
         self.find_with(options).await
     }
 
     /// Returns each name with the number of notes. A join with a group is a query of SeaORM.
     pub async fn note_counts() -> Result<Vec<(String, i64)>> {
-        let query = User::find()
+        let query = User::find_all()
             .select_only()
-            .column(user::Column::Name)
-            .column_as(note::Column::Id.count(), "notes")
+            .column(user::Name)
+            .column_as(note::Id.count(), "notes")
             .left_join(Note)
-            .group_by(user::Column::Id);
+            .group_by(user::Id);
         Ok(query.into_tuple().all(self.connection()).await?)
     }
 }
@@ -652,9 +787,9 @@ async fn main() -> Result<()> {
 | `#[repository(User, MainDb)]` | the row and the marker of the database. Both are `pub`, like the class. For a table [by hand](#an-entity-by-hand) it is the entity, `user::Entity`, and not `user::Model` |
 | `#[repository(Note, MainDb, soft_delete)]` | the class is over `SoftDeleteRepository`. Only when you need a class for another reason |
 | `pub async fn find_active() -> ..` | a method: `&self` is added when the body uses `self` |
-| `users.find()`, `users.insert(..)` | every method of `Repository` can be called on the class |
+| `users.find_all()`, `users.insert(..)` | every method of `Repository` can be called on the class |
 | `users.with_transaction(tx)` | the same class in the transaction: your methods, and those they call, run there |
-| `User::find()..all(self.connection())` | a query of SeaORM, in the transaction when there is one |
+| `User::find_all()..all(self.connection())` | a query of SeaORM, in the transaction when there is one |
 | `UsersRepository::from(db.repository())` | the class without a module. With `soft_delete`: `from(db.soft_delete_repository())` |
 | `<UsersRepository>::PAGE` | a constant or a function without `self`, outside the block. Without the brackets it is E0283, "type annotations needed". Inside the block: `Self::PAGE` |
 
@@ -662,12 +797,12 @@ What to know:
 
 - **In a transaction, call `with_transaction(tx)` on every repository**, this one too. Without it a method uses another connection, and its writes are not rolled back.
 - **No `constructor` and no `new`:** another dependency would stay outside the transaction. Take it and this repository in a service.
-- **A method with the name of one of `Repository` wins**, also in a transaction. This holds for the methods in the `#[repository]` block only. In it, call the hidden one with `(**self).find()`: `self.find()` is the method itself. In an `async fn` that is E0733; **a function that is not `async` compiles and never ends**. The methods of `Repository` never call yours. Make it `pub`: from a place that cannot see a private one, the call silently reaches the one of `Repository`. The name `with_transaction` is taken (E0592).
+- **A method with the name of one of `Repository` wins**, also in a transaction. This holds for the methods in the `#[repository]` block only. In it, call the hidden one with `(**self).find_all()`: `self.find_all()` is the method itself. In an `async fn` that is E0733; **a function that is not `async` compiles and never ends**. The methods of `Repository` never call yours. Make it `pub`: from a place that cannot see a private one, the call silently reaches the one of `Repository`. The name `with_transaction` is taken (E0592).
 - `with_deleted()` returns a plain `Repository`, without your methods.
 - `find_one_by_with_lock` exists only in a transaction and `with_deleted` only for a known connection, so neither compiles in the block (E0599). Give them ordinary blocks, as below. **A method of such a block needs a name that `Repository` does not have:** the block is for one connection only, so on the other, and inside the `#[repository]` block, the call silently reaches the one of `Repository`.
-- **With `soft_delete`, the methods hide deleted rows, and queries on `self.connection()` do not:** start those with `Note::find_not_deleted()` in place of `Note::find()`. Updates change deleted rows too, and `delete_by_id`, `delete_by_id_or_fail` and `delete_by` remove rows for good.
+- **With `soft_delete`, the methods hide deleted rows, and queries on `self.connection()` do not:** start those with `Note::find_not_deleted()` in place of `Note::find_all()`. `Note::find(..)` returns deleted rows too, where `notes.find(..)` of the class does not. Updates change deleted rows too, and `delete_by_id`, `delete_by_id_or_fail` and `delete_by` remove rows for good.
 - In a test, override `UsersRepository` or `Database<MainDb>`. Overriding `Repository<User, MainDb>` does not reach the class, which takes the database itself.
-- Lifecycle hooks and `#[cron]` go in blocks of their own: `#[injectable] impl OnModuleInit for UsersRepository { .. }` and `#[injectable] impl UsersRepository { .. }`.
+- Lifecycle hooks and `#[cron]` go in a block of their own, not in the `#[repository]` block: `#[injectable] impl UsersRepository { async fn on_module_init() -> Result<()> { .. } }`.
 - List and inject one of `UsersRepository` and `Repository<User, MainDb>` for a table, so that its queries are in one place. Both together work.
 
 ```rust
@@ -691,9 +826,9 @@ pub struct MainDb;
 /// The notes, without the deleted ones.
 #[repository(Note, MainDb, soft_delete)]
 impl NotesRepository {
-    /// Hides `find` of `Repository`, and calls another method of it with `(**self)`: sorts the notes by their texts.
-    pub async fn find() -> pravel::Result<Vec<Note>> {
-        (**self).find_with(FindOptions::new().order_by_asc(note::Column::Text)).await
+    /// Hides `find_all` of `Repository`, and calls another method of it with `(**self)`: sorts the notes by their texts.
+    pub async fn find_all() -> pravel::Result<Vec<Note>> {
+        (**self).find_with(FindOptions::new().order_by_asc(note::Text)).await
     }
 
     /// Returns the texts. A query on the connection has to leave out the deleted notes itself.
@@ -707,7 +842,7 @@ impl NotesRepository {
 impl NotesRepository<DatabaseExecutor<'_>> {
     /// Returns a note that nobody else can change until the transaction ends.
     pub async fn find_locked(&self, id: i64) -> pravel::Result<Option<Note>> {
-        self.find_one_by_with_lock(note::Column::Id.eq(id), LockMode::PessimisticWrite).await
+        self.find_one_by_with_lock(note::Id.eq(id), LockMode::PessimisticWrite).await
     }
 }
 
@@ -730,7 +865,7 @@ async fn main() -> pravel::Result<()> {
     let found = db.transaction(async |tx| notes.with_transaction(tx).find_locked(note.id).await).await?;
     assert_eq!(found, Some(note.clone()));
     notes.soft_delete_by_id_or_fail(note.id).await?;
-    assert!(notes.find().await?.is_empty() && notes.texts().await?.is_empty());
+    assert!(notes.find_all().await?.is_empty() && notes.texts().await?.is_empty());
     assert_eq!(notes.count_all().await?, 1);
     Ok(())
 }
@@ -799,7 +934,7 @@ impl UsersRepository {
 impl<C: ConnectionTrait> UsersRepository<C> {
     /// Returns the active users.
     pub async fn find_active(&self) -> Result<Vec<User>> {
-        self.find_by(user::Column::Active.eq(true)).await
+        self.find(user::Active.eq(true)).await
     }
 }
 
@@ -868,14 +1003,14 @@ In a module, list `SoftDeleteRepository<Cat, MainDb>` in `providers` and ask for
 |---|---|
 | `softDelete(id)`, `softDelete(criteria)` | `soft_delete_by_id_or_fail(id)` (404 when it marked none), `soft_delete_by_id(id)` (whether it did), `soft_delete_by(filter)` (how many) |
 | `restore(id)`, `restore(criteria)` | `restore_by_id(id)`, `restore_by(filter)` |
-| `withDeleted: true` | `with_deleted()`; add `Column::DeletedAt.is_not_null()` for the deleted ones only |
+| `withDeleted: true` | `with_deleted()`; add `cat::DeletedAt.is_not_null()` for the deleted ones only |
 | `manager.getRepository(Cat)` | `with_transaction(tx)` or `tx.soft_delete_repository::<Cat>()` |
 
 What to know:
 
 - **The type decides, not the entity.** `SoftDeleteRepository` hides deleted rows from every read. A plain `Repository` of the same entity shows them, where TypeORM hides them.
 - **Writes do not look at the mark:** `update`, `update_by`, `update_by_id`, `increment`, `decrement`, `upsert` and `save` change deleted rows too. `delete_by_id`, `delete_by_id_or_fail` and `delete_by` remove rows for good.
-- **Queries of SeaORM and plain SQL see deleted rows.** Start them with `Cat::find_not_deleted()` in place of `Cat::find()`; a joined table needs the filter as well.
+- **Queries of SeaORM and plain SQL see deleted rows.** Start them with `Cat::find_not_deleted()` in place of `Cat::find_all()`; a joined table needs the filter as well. `Cat::find(condition)` returns deleted rows too.
 - On SQLite, times compare as text: bind a value of the type of the column, and prefer `ChronoDateTimeUtc` (for `ChronoDateTimeWithTimeZone`, bind the offset zero). Do not use a `ChronoDateTimeLocal` column for soft delete on SQLite: its texts hold the local offset, which changes, as with daylight saving, and then `delete_by(DeletedAt.lt(..))` can remove rows deleted after the limit.
 - A deleted row still holds its unique values: a new cat with the same unique name fails.
 - Rows that refer to the deleted one stay as they are; nothing cascades. `on_delete = Cascade` acts when a row is removed for good, and then removes the rows that refer to it for good too.
@@ -1171,7 +1306,7 @@ async fn main() -> pravel::Result<()> {
 ```
 
 - **List every entity**, also those that a listed one refers to: `.synchronize(|schema| schema.register(User).register(Order))`. NestJS takes them from `entities`.
-- **It never drops a table or a column, and never changes the type of one**, where TypeORM does. A column of another type is a warning in the log. `#[sea_orm(renamed_from = "old_name")]` renames a column.
+- **It never drops a table or a column, and never changes the type of one**, where TypeORM does. A column of another type is a warning in the log. `#[column(renamed_from = "old_name")]` renames a column.
 - It does drop a unique index that the entity does not declare, such as that of a removed `unique_key`, also one that you or a migration added.
 - On SQLite, the key that `unique` made together with the table stays when `unique` is removed: a migration has to rebuild the table.
 - A new column of a table with rows must be an `Option` or have a `default_value`.

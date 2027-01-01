@@ -1,0 +1,5 @@
+error: this number is passed on as a float, which keeps 15 digits, and `Decimal` is exact: write `default = sql("12345678901234567890.123456789")`
+  --> tests/ui/cl_x14_digits.rs:13:24
+   |
+13 |     #[column(default = 12345678901234567890.123456789)]
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

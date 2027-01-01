@@ -17,7 +17,7 @@ struct User {
 
 /// Asks for wrong types.
 async fn wrong(dtos: &Repository<Dto, MainDb>, users: &Repository<User, MainDb>) {
-    let _ = dtos.find().await;
+    let _ = dtos.find_all().await;
     let _ = users.insert(Dto).await;
 }
 

@@ -1,0 +1,38 @@
+error[E0277]: the trait bound `user::Model: serde::Serialize` is not satisfied
+   --> tests/ui/ej_x2_excluded_answer.rs:19:29
+    |
+ 15 | #[controller("users")]
+    | ---------------------- in this attribute macro expansion
+...
+ 19 |     pub async fn first() -> User {
+    |                  -----      ^^^^ unsatisfied trait bound
+    |                  |
+    |                  required by a bound introduced by this call
+    |
+help: the trait `Serialize` is not implemented for `user::Model`
+   --> tests/ui/ej_x2_excluded_answer.rs:9:1
+    |
+  9 | pub struct User {
+    | ^^^^^^^^^^^^^^^
+    = note: for local types consider adding `#[derive(serde::Serialize)]` to your `user::Model` type
+    = note: for types from other crates check whether the crate offers a `serde` feature flag
+    = help: the following other types implement trait `Serialize`:
+              &'a T
+              &'a mut T
+              ()
+              (T,)
+              (T0, T1)
+              (T0, T1, T2)
+              (T0, T1, T2, T3)
+              (T0, T1, T2, T3, T4)
+            and $N others
+    = note: required for `user::Model` to implement `IntoReply`
+    = note: required for `{closure@$DIR/tests/ui/ej_x2_excluded_answer.rs:19:29: 19:33}` to implement `pravel::Handler<__pravel_no_constructor_UsersController_87bf538f7d7b7bc6::UsersController, ()>`
+note: required by a bound in `RouteBuilder::<P, K>::handler`
+   --> $PRAVEL/crates/core/src/route.rs:311:38
+    |
+243 | impl<P: ParamSources, K: RouteTrigger> RouteBuilder<P, K> {
+...
+311 |     pub fn handler<C: Controller, F: Handler<C, P::Output>>(self, handler: F) -> Route<C> {
+    |                                      ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `RouteBuilder::<P, K>::handler`
+    = note: this error originates in the attribute macro `controller` (in Nightly builds, run with -Z macro-backtrace for more info)

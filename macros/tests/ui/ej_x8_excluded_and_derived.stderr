@@ -1,0 +1,11 @@
+error: the row would still be written as JSON: remove `Serialize` from the derive, or `#[exclude]` from the struct
+ --> tests/ui/ej_x8_excluded_and_derived.rs:8:21
+  |
+8 | #[derive(Eq, serde::Serialize)]
+  |                     ^^^^^^^^^
+
+error: the row would still be written as JSON: remove `Serialize` from the derive, or `#[exclude]` from the struct
+  --> tests/ui/ej_x8_excluded_and_derived.rs:17:33
+   |
+17 | #[cfg_attr(all(), derive(serde::Serialize))]
+   |                                 ^^^^^^^^^

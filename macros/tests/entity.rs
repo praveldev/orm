@@ -8,7 +8,10 @@ use pravel::{ModuleOptions, Value, prelude::*};
 use pravel_orm::{
     Database, EntityTarget, OrmOptions, Repository, SoftDeleteRepository,
     prelude::*,
-    sea_orm::{EntityName, ExprTrait, Iterable, JoinType, LoaderTrait, QuerySelect, RelationTrait},
+    sea_orm::{
+        DbBackend, EntityName, ExprTrait, Iterable, JoinType, LoaderTrait, QueryOrder, QuerySelect,
+        QueryTrait, RelationTrait,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +27,9 @@ pub mod people {
         Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter, DeriveActiveEnum, Serialize, Deserialize,
     )]
     #[sea_orm(rs_type = "String", db_type = "Text")]
+    // With the schemas of `pravel-orm`, a type of a column needs one of its own.
+    #[derive(pravel_orm::__private::schemars::JsonSchema)]
+    #[schemars(crate = "pravel_orm::__private::schemars")]
     pub enum Status {
         /// May sign in.
         #[sea_orm(string_value = "active")]
@@ -445,7 +451,7 @@ async fn relations_in_both_directions() {
     assert_eq!(loaded, [vec![note.clone()], vec![]]);
     let owners = vec![note.clone()].load_one(User, c).await.unwrap();
     assert_eq!(owners, [Some(ada.clone())]);
-    let without = User::find()
+    let without = User::find_all()
         .left_join(Note)
         .filter(note::Column::Id.is_null())
         .all(c)
@@ -485,7 +491,7 @@ async fn relations_by_their_names() {
         .all(c)
         .await;
     assert_eq!(editors.unwrap(), ["Eve"]);
-    let children = Category::find()
+    let children = Category::find_all()
         .join_as(
             JoinType::InnerJoin,
             category::Relation::Parent.def(),
@@ -529,6 +535,93 @@ async fn soft_delete_and_queries() {
     assert_eq!(joined.unwrap(), Some(note));
 }
 
+/// Has the names of what `find` takes, which its module does not mean.
+mod conditions {
+    use pravel_orm::prelude::*;
+
+    /// Is not the trait of SeaORM.
+    pub(crate) trait IntoCondition {}
+    impl IntoCondition for i64 {}
+
+    /// Is not that of SeaORM either.
+    pub(crate) trait QueryFilter {}
+    impl QueryFilter for i64 {}
+
+    /// Takes a value with both traits of this file.
+    pub(crate) fn take(value: impl IntoCondition + QueryFilter) {
+        drop(value);
+    }
+
+    /// A rule.
+    #[entity("rules")]
+    pub(crate) struct Rule {
+        #[primary_key]
+        pub(crate) id: i64,
+    }
+}
+
+/// Returns the SQL of a query with its values.
+fn sql(query: impl QueryTrait) -> String {
+    query.build(DbBackend::Sqlite).to_string()
+}
+
+/// QY5, QY6 and QY8: the functions of the row are the queries of its entity, whose `find` takes no argument.
+#[test]
+fn queries_are_those_of_the_entity() {
+    use conditions::{Rule, rule};
+    conditions::take(1_i64);
+    let condition = || note::UserId.eq(1).or(note::Id.gt(5));
+    let long = note::Entity::find().filter(condition());
+    assert_eq!(sql(Note::find(condition())), sql(long));
+    assert_eq!(sql(Note::find_all()), sql(note::Entity::find()));
+    let by_hand = Country::find().filter(country::Column::Id.eq(1));
+    assert!(sql(by_hand).ends_with("WHERE \"countries\".\"id\" = 1"));
+    assert!(sql(Rule::find(rule::Id.eq(1))).ends_with("WHERE \"rules\".\"id\" = 1"));
+}
+
+/// QY1, QY2, QY5, QY6 and QY9: conditions of each kind, what may follow them, and deleted rows, which are returned.
+#[tokio::test]
+async fn conditions_select_rows() {
+    let db = database().await;
+    let c = db.connection();
+    let ada = add_user(&db, "Ada").await;
+    let eve = add_user(&db, "Eve").await;
+    let mut notes = Vec::new();
+    for user in [&ada, &ada, &eve] {
+        notes.push(add_note(&db, user).await);
+    }
+    let ids = async |query: Select<note::Entity>| {
+        let rows = query.order_by_asc(note::Id).all(c).await.unwrap();
+        rows.into_iter().map(|row| row.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(Note::find_all()).await, [1, 2, 3]);
+    assert_eq!(ids(Note::find(note::UserId.eq(ada.id))).await, [1, 2]);
+    let absent = Condition::all().add_option(None::<Expr>);
+    assert_eq!(ids(Note::find(absent)).await, [1, 2, 3]);
+    assert_eq!(ids(Note::find(Condition::any())).await, [0; 0]);
+    let any = Condition::any()
+        .add(note::Id.eq(1))
+        .add(note::UserId.eq(eve.id));
+    assert_eq!(ids(Note::find(any.clone())).await, [1, 3]);
+    // A second condition narrows the first one.
+    let both = Note::find(any).filter(note::UserId.eq(ada.id));
+    assert_eq!(ids(both).await, [1]);
+    let last = Note::find(note::UserId.eq(ada.id))
+        .order_by_desc(note::Id)
+        .limit(1);
+    assert_eq!(ids(last).await, [2]);
+    let joined = Note::find(user::Name.eq("Eve")).inner_join(User);
+    assert_eq!(joined.one(c).await.unwrap().unwrap().id, 3);
+    let users = vec![ada, eve];
+    let loaded = users.load_many(Note::find_all(), c).await.unwrap();
+    assert_eq!(loaded.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+
+    let live = db.soft_delete_repository::<Note>();
+    assert!(live.soft_delete_by_id(1).await.unwrap());
+    assert_eq!(ids(Note::find(note::Id.eq(1))).await, [1]);
+    assert_eq!(ids(Note::find_not_deleted()).await, [2, 3]);
+}
+
 /// Two tables refer to each other: both keys are in the database, `find_related` has one meaning, and the other
 /// relation is joined by its name.
 #[tokio::test]
@@ -560,13 +653,13 @@ async fn tables_that_refer_to_each_other() {
     assert_eq!(club.find_related(Member).all(c).await.unwrap(), inserted);
     let of_leader = leader.find_related(Club).one(c).await.unwrap();
     assert_eq!(of_leader.unwrap(), club);
-    let leaders = Club::find()
+    let leaders = Club::find_all()
         .join(JoinType::InnerJoin, club::Relation::Leader.def())
         .select_also(Member)
         .all(c)
         .await;
     assert_eq!(leaders.unwrap(), [(club, Some(leader.clone()))]);
-    let led = Member::find()
+    let led = Member::find_all()
         .join(JoinType::InnerJoin, club::Relation::Leader.def().rev())
         .all(c)
         .await;
@@ -583,7 +676,7 @@ async fn tables_that_refer_to_each_other() {
         assert_eq!(keys, [(other.to_owned(), "SET NULL".to_owned())]);
     }
     members.delete_by_id(leader.id).await.unwrap();
-    assert_eq!(clubs.find().await.unwrap()[0].leader_id, None);
+    assert_eq!(clubs.find_all().await.unwrap()[0].leader_id, None);
 }
 
 /// With `related = false` on one of two fields, `find_related` uses the other.
@@ -667,7 +760,7 @@ impl NotesService {
                 };
                 let note = self.notes.with_transaction(tx).insert(note).await?;
                 assert_eq!(
-                    tx.repository::<user::Entity>().find().await?,
+                    tx.repository::<user::Entity>().find_all().await?,
                     std::slice::from_ref(&user)
                 );
                 Ok((user, note))
@@ -691,7 +784,7 @@ async fn repositories_of_rows_are_injected() {
     let service = app.await.unwrap().get::<NotesService>();
     let (user, note) = service.register("Ada".to_owned()).await.unwrap();
     assert!(!user.is_active());
-    assert_eq!(service.notes.find().await.unwrap(), [note]);
+    assert_eq!(service.notes.find_all().await.unwrap(), [note]);
 }
 
 /// The entity of a row, for a function that is generic over what a repository takes.

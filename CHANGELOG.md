@@ -2,6 +2,32 @@
 
 `pravel-orm` follows [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may break code, and its entry says what to write instead.
 
+## 0.3.0
+
+**Before you upgrade: an entity without `Serialize` can now be returned.** In 0.2.0 a handler could not return such a row. From 0.3.0 on it can, with every column, and nothing points at it. Look at every `#[entity]` that has no `Serialize` today. Put `#[exclude]` on the struct to keep it as it is, or on each field that no answer may show.
+
+For [pravel](https://github.com/praveldev/pravel) 0.3.0.
+
+- **Breaking: `find` takes a condition.** `users.find(user::Name.eq("Ada"))` returns the rows that match, `users.find_one(..)` one of them or `None`, and `users.find_all()` every row. `find()` without an argument no longer compiles (E0061, "takes 1 argument but 0 arguments were supplied"). Write instead:
+  - `users.find()` on a repository: `users.find_all()`.
+  - `User::find()` on a row of `#[entity]`: `User::find_all()`; `User::find().filter(condition)`: `User::find(condition)`. An entity by hand, `user::Entity::find()`, does not change.
+  - In a method `find_all` of your own `#[repository]` class: `(**self).find_all()`. `self.find_all()` would be the method itself.
+  - A function `find_all` in your own `impl User` (E0592): give it another name.
+- **Check this if you implemented a trait of your own for `Repository<..>`:** when it has a method `find_one`, `find_all` or `find_one_or_fail`, `users.find_all()` now calls the one of `Repository`, without an error. Rename yours, or call it as `UsersExt::find_all(&users)`.
+- `find_one_or_fail(condition)` fails with a 404 when no row matches. `find_by`, `find_one_by` and `find_one_by_or_fail` go on working and mean the same as `find`, `find_one` and `find_one_or_fail`.
+- **A row is written as JSON by itself.** Remove `#[derive(Serialize, JsonSchema)]` below `#[entity]`, with its imports, and `serde` and `schemars` from your manifest. `#[exclude]` leaves a field out, on the struct every field; `#[expose(name = "..")]`, `#[flatten]` and `#[entity("users", camel_case)]` shape the JSON. With the feature `openapi`, new in this crate, a row has a schema.
+  - A `#[derive(Serialize)]` **above** `#[entity]` is now E0119: remove the derive.
+  - An `impl Serialize` by hand is now E0119: write `#[exclude]` on the struct.
+  - `#[exclude]` on the struct with a `#[derive(Serialize)]` is a compile error: remove the derive.
+  - A field whose type is not `Serialize`, such as an enum with `DeriveActiveEnum`, is now E0277: `#[exclude]` for a secret, `#[interface]` on the type otherwise. With `openapi`, a type also needs `JsonSchema`.
+  - `with-json` of SeaORM is always on. The feature `with-json` stays and does nothing more.
+- `#[entity]` needs `pravel` in the manifest of the package that uses it, also in a package of a workspace that only holds entities: without it the error is E0433. Run `pravel add pravel`, or write the line in its `Cargo.toml`.
+- `#[default]`, `#[exclude]`, `#[expose]` and `#[flatten]` on a field belong to `#[entity]` now. A derive of your own that reads one of them, such as `SmartDefault` with `#[default]`, goes on another type.
+- `use order::*;` now also brings the constants of the columns. A column with the name of a type in your file is then ambiguous (E0659): write `order::Name`, without the `*`.
+- `#[column(..)]` for the settings of a column: `name`, `type`, `default`, `comment`, `index`, `unique = "group"` and `renamed_from`. `#[sea_orm(..)]` on a field works as before.
+- `user::Name` is short for `user::Column::Name`, which stays valid.
+- Lifecycle hooks can be methods of the class. A `#[repository]` block does not take them: write them in an `#[injectable]` block of the class.
+
 ## 0.2.0
 
 - `pravel_orm::cli::Cli` (cargo feature `migrations`): the commands `migration:run`, `migration:revert` and `migration:show` for the databases of an application, as the body of `examples/orm.rs`: `Cli::new().database::<MainDb>().run().await`, then `cargo run --example orm -- migration:show`. Only the options of the database are created: no other module, and neither migrations nor `synchronize` run by themselves. It prints the marker, the kind and the name of the database, never its URL or password; hosts and users are hidden in errors as far as the tool knows them (one that only `map_sqlx_*_opts` sets can appear when connecting fails). For a server it says whether it is on this machine. On SQLite, `show` and `revert` fail for a file that does not exist and create none. `revert` changes nothing when a migration that is earlier in the list ran later than the last one. `--database <marker>` chooses among several and `--json` gives one line of JSON. Exit codes: 0, 1 for a failure and for `migration:show` with a migration that has not run, 2 for wrong arguments.

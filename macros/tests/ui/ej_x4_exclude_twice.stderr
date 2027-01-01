@@ -1,0 +1,35 @@
+error: no field of this row is written: remove `camel_case`, or `#[exclude]` on the struct
+ --> tests/ui/ej_x4_exclude_twice.rs:6:19
+  |
+6 | #[entity("users", camel_case)]
+  |                   ^^^^^^^^^^
+
+error: no field of this row is written: remove `#[exclude]` here or on the struct
+  --> tests/ui/ej_x4_exclude_twice.rs:11:5
+   |
+11 |     #[exclude]
+   |     ^^^^^^^^^^
+
+error: no field of this row is written: remove `#[expose]` here or `#[exclude]` on the struct
+  --> tests/ui/ej_x4_exclude_twice.rs:13:5
+   |
+13 |     #[expose(name = "label")]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `#[exclude]` takes no arguments
+  --> tests/ui/ej_x4_exclude_twice.rs:19:11
+   |
+19 | #[exclude(name)]
+   |           ^^^^
+
+error: `#[dto]` and `#[interface]` write the row as JSON: remove them, or `#[exclude]` here
+  --> tests/ui/ej_x4_exclude_twice.rs:28:1
+   |
+28 | #[exclude]
+   | ^^^^^^^^^^
+
+error: `#[dto]` and `#[interface]` decide about the JSON: write `camel_case` there
+  --> tests/ui/ej_x4_exclude_twice.rs:27:19
+   |
+27 | #[entity("notes", camel_case)]
+   |                   ^^^^^^^^^^

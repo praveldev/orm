@@ -1,0 +1,17 @@
+error: `#[entity]` takes the name of the table, and then `camel_case` and `hooks`: `#[entity("users", camel_case)]`
+ --> tests/ui/ej_x6_words.rs:6:19
+  |
+6 | #[entity("users", snake_case)]
+  |                   ^^^^^^^^^^
+
+error: `#[entity]` takes the name of the table, and then `camel_case` and `hooks`: `#[entity("users", camel_case)]`
+  --> tests/ui/ej_x6_words.rs:13:38
+   |
+13 | #[entity("teams", camel_case, hooks, camel_case)]
+   |                                      ^^^^^^^^^^
+
+error: `#[entity]` takes the name of the table, and then `camel_case` and `hooks`: `#[entity("users", camel_case)]`
+  --> tests/ui/ej_x6_words.rs:20:19
+   |
+20 | #[entity("notes", response)]
+   |                   ^^^^^^^^

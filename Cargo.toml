@@ -4,18 +4,20 @@ resolver = "3"
 members = ["macros", "tests/consumer"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/praveldev/orm"
 
 [workspace.dependencies]
-pravel = { git = "https://github.com/praveldev/pravel", version = "=0.2.0" }
-pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.2.0" }
-pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.2.0" }
+pravel = { git = "https://github.com/praveldev/pravel", version = "=0.3.0" }
+pravel-testing = { git = "https://github.com/praveldev/pravel", version = "=0.3.0" }
+pravel-terminus = { git = "https://github.com/praveldev/terminus", version = "=0.3.0" }
 pravel-orm = { path = "." }
-pravel-orm-macros = { path = "macros", version = "=0.2.0" }
+pravel-orm-macros = { path = "macros", version = "=0.3.0" }
+# Without Swagger UI, which the application asks for itself.
+pravel-openapi = { git = "https://github.com/praveldev/openapi", version = "=0.3.0", default-features = false }
 proc-macro2 = "1"
 quote = "1"
 # The database layer of `pravel-orm`; its types are part of that crate's API. Databases, TLS and types of columns are
@@ -74,13 +76,16 @@ sqlite = [
 ]
 # TLS with `ring` and the certificates of the system, as `pravel-terminus` does.
 tls = ["sqlx/tls-rustls-ring-native-roots"]
-# Types of columns.
-with-chrono = ["sea-orm/with-chrono"]
+# A schema of OpenAPI for each row of `#[entity]`.
+openapi = ["dep:pravel-openapi", "dep:schemars", "pravel-orm-macros/openapi"]
+# Types of columns. `with-json` of SeaORM is always on, because without it they are not written as JSON; the feature
+# stays for the applications that name it.
+with-chrono = ["sea-orm/with-chrono", "schemars?/chrono04"]
 with-time = ["sea-orm/with-time"]
-with-uuid = ["sea-orm/with-uuid"]
-with-json = ["sea-orm/with-json"]
-with-rust_decimal = ["sea-orm/with-rust_decimal"]
-with-bigdecimal = ["sea-orm/with-bigdecimal"]
+with-uuid = ["sea-orm/with-uuid", "schemars?/uuid1"]
+with-json = []
+with-rust_decimal = ["sea-orm/with-rust_decimal", "schemars?/rust_decimal1"]
+with-bigdecimal = ["sea-orm/with-bigdecimal", "schemars?/bigdecimal04"]
 # `MockDatabase`, for tests.
 mock = ["sea-orm/mock"]
 # Migrations written in Rust. `sea-orm-migration` turns on the default features of SeaORM, so its column types are on
@@ -103,7 +108,12 @@ synchronize = ["sea-orm/schema-sync", "dep:sea-schema"]
 [dependencies]
 pravel.workspace = true
 pravel-orm-macros.workspace = true
-sea-orm.workspace = true
+sea-orm = { workspace = true, features = ["with-json"] }
+# With the feature `openapi`: it is named here so that every crate with an `#[entity]` loads it, and its handlers find
+# their schemas.
+pravel-openapi = { workspace = true, optional = true }
+# The schemas of the rows, with the feature `openapi`.
+schemars = { version = "1.2", optional = true }
 # Without its command line.
 sea-orm-migration = { version = "2.0.4", default-features = false, optional = true }
 sea-schema = { workspace = true, optional = true }

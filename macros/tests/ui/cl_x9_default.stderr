@@ -1,0 +1,59 @@
+error: the database cannot read `DEFAULT_PRICE` of your program. Write the value itself, `default = 0` or `default = "draft"`, or SQL as `default = sql("..")`
+  --> tests/ui/cl_x9_default.rs:10:24
+   |
+10 |     #[column(default = DEFAULT_PRICE)]
+   |                        ^^^^^^^^^^^^^
+
+error: the database cannot read `Role::Admin` of your program. Write the value itself, `default = 0` or `default = "draft"`, or SQL as `default = sql("..")`
+  --> tests/ui/cl_x9_default.rs:12:24
+   |
+12 |     #[column(default = Role::Admin)]
+   |                        ^^^^^^^^^^^
+
+error: the database cannot read `Role::first()` of your program. Write the value itself, `default = 0` or `default = "draft"`, or SQL as `default = sql("..")`
+  --> tests/ui/cl_x9_default.rs:14:24
+   |
+14 |     #[column(default = Role::first())]
+   |                        ^^^^^^^^^^^^^
+
+error: write SQL with arguments as a text: `default = sql("nextval(..)")`
+  --> tests/ui/cl_x9_default.rs:16:24
+   |
+16 |     #[column(default = nextval("a"))]
+   |                        ^^^^^^^^^^^^
+
+error: `sql` takes a text: `default = sql("now() + interval '1 day'")`
+  --> tests/ui/cl_x9_default.rs:18:24
+   |
+18 |     #[column(default = sql())]
+   |                        ^^^
+
+error: `sql` takes a text: `default = sql("now() + interval '1 day'")`
+  --> tests/ui/cl_x9_default.rs:20:28
+   |
+20 |     #[column(default = sql(1))]
+   |                            ^
+
+error: `sql` takes a text: `default = sql("now() + interval '1 day'")`
+  --> tests/ui/cl_x9_default.rs:22:28
+   |
+22 |     #[column(default = sql(""))]
+   |                            ^^
+
+error: a default is a text, a number, `true` or `false`, or SQL: `now()`, `CURRENT_TIMESTAMP`, `sql("..")`
+  --> tests/ui/cl_x9_default.rs:24:24
+   |
+24 |     #[column(default = || 1)]
+   |                        ^^^^
+
+error: a default is a text, a number, `true` or `false`, or SQL: `now()`, `CURRENT_TIMESTAMP`, `sql("..")`
+  --> tests/ui/cl_x9_default.rs:26:24
+   |
+26 |     #[column(default = 1 + 2)]
+   |                        ^^^^^
+
+error: a default is a text, a number, `true` or `false`, or SQL: `now()`, `CURRENT_TIMESTAMP`, `sql("..")`
+  --> tests/ui/cl_x9_default.rs:28:24
+   |
+28 |     #[column(default = 'a')]
+   |                        ^^^

@@ -145,8 +145,8 @@ impl<'c> Synchronized<'c> {
         );
         if self.connection.query_one_raw(taken).await?.is_some() {
             return Err(DbErr::Custom(format!(
-                "schema sync: the index `{name}` of a new unique column exists already; rename the `unique_key` \
-                 group that has this name, or drop the index"
+                "schema sync: the index `{name}` of a new unique column exists already; rename the group \
+                 `unique = \"..\"` that has this name, or drop the index"
             )));
         }
         self.send(add).await?;

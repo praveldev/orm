@@ -29,7 +29,7 @@ impl ModuleOptions for MainDb {
 impl Users {
     /// Is not compiled.
     pub async fn all() -> Result<Vec<User>> {
-        self.find().await
+        self.find_all().await
     }
 }
 

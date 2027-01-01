@@ -13,7 +13,7 @@ fn text(tokens: TokenStream) -> String {
 
 /// Expands `#[entity("users")]` on `item` and returns the text.
 fn entity(item: TokenStream) -> String {
-    text(expand(quote!("users"), item))
+    text(expand(quote!("users"), item, false))
 }
 
 /// EN1: the expansion of section 4 of the spec, for a table without relations.
@@ -39,7 +39,10 @@ fn a_table_becomes_a_module() {
             #[allow(unused_imports)]
             use ::std::result::Result;
 
+            const _: fn() = ::pravel_orm::__private::written_as_json::<i64>;
+            const _: fn() = ::pravel_orm::__private::written_as_json::<String>;
             /// One user.
+            #[::pravel::interface(response)]
             #[derive(Clone, Debug, PartialEq, sea_orm::DeriveEntityModel)]
             #[sea_orm(table_name = "users")]
             pub struct Model {
@@ -48,6 +51,13 @@ fn a_table_becomes_a_module() {
                 #[sea_orm(unique)]
                 pub name: String,
             }
+
+            #[doc = " The column `id`."]
+            #[allow(non_upper_case_globals, dead_code)]
+            pub const Id: Column = Column::Id;
+            #[doc = " The column `name`."]
+            #[allow(non_upper_case_globals, dead_code)]
+            pub const Name: Column = Column::Name;
 
             /// The relations of the table.
             #[derive(Copy, Clone, Debug, EnumIter)]
@@ -68,8 +78,15 @@ fn a_table_becomes_a_module() {
 
             #[allow(dead_code)]
             impl Model {
-                #[doc = " Starts a query for the rows of the table."]
-                pub fn find() -> sea_orm::Select<Entity> {
+                #[doc = " Starts a query for the rows that match."]
+                pub fn find(
+                    condition: impl sea_orm::sea_query::IntoCondition,
+                ) -> sea_orm::Select<Entity> {
+                    sea_orm::QueryFilter::filter(<Entity as EntityTrait>::find(), condition)
+                }
+
+                #[doc = " Starts a query for every row of the table."]
+                pub fn find_all() -> sea_orm::Select<Entity> {
                     <Entity as EntityTrait>::find()
                 }
 
@@ -145,6 +162,31 @@ fn a_relation_is_written_in_both_directions() {
     assert!(output.contains(&text(expected)), "{output}");
 }
 
+/// QY5 and QY6: with a delete date, the functions are the same, and their comments say what they return.
+#[test]
+fn queries_of_a_table_with_a_delete_date() {
+    let output = entity(quote! {
+        pub struct Note {
+            #[primary_key]
+            pub id: i64,
+            #[delete_date]
+            pub deleted_at: Option<ChronoDateTimeUtc>,
+        }
+    });
+    let expected = quote! {
+        #[doc = " Starts a query for the rows that match, deleted ones too: `find_not_deleted` leaves them out."]
+        pub fn find(condition: impl sea_orm::sea_query::IntoCondition,) -> sea_orm::Select<Entity> {
+            sea_orm::QueryFilter::filter(<Entity as EntityTrait>::find(), condition)
+        }
+
+        #[doc = " Starts a query for every row of the table, deleted ones too: `find_not_deleted` leaves them out."]
+        pub fn find_all() -> sea_orm::Select<Entity> {
+            <Entity as EntityTrait>::find()
+        }
+    };
+    assert!(output.contains(&text(expected)), "{output}");
+}
+
 /// EN2: the module and the default name of the table.
 #[test]
 fn names_of_modules() {
@@ -170,6 +212,7 @@ fn names_of_modules() {
                 id: i64,
             }
         ),
+        false,
     ));
     let table = text(quote!(#[sea_orm(table_name = "order_item")]));
     assert!(output.contains(&table), "{output}");
@@ -229,6 +272,9 @@ fn variants() {
         (format_ident!("_id"), "Id", "Id"),
         (format_ident!("__id"), "Id", "Id"),
         (format_ident!("self_id"), "SelfId", "Self_"),
+        // Not in snake case.
+        (format_ident!("userID"), "UserId", "UserId"),
+        (format_ident!("HTTPLog_2B"), "HttpLog2b", "HttpLog2b"),
     ];
     for (field, column, relation) in cases {
         assert_eq!(names::column(&field).unwrap().to_string(), column);
@@ -289,6 +335,7 @@ fn names_of(attributes: TokenStream) -> Vec<String> {
     let output = expand(
         quote!("users"),
         quote!(#attributes struct User { #[primary_key] id: i64 }),
+        false,
     );
     let file: syn::File = syn::parse2(output).unwrap();
     let rows = file.items.into_iter().filter_map(|item| match item {
@@ -396,7 +443,7 @@ fn hooks_leave_out_the_behavior() {
     );
     let behavior = text(quote!(impl sea_orm::ActiveModelBehavior for ActiveModel {}));
     let with = entity(item.clone());
-    let without = text(expand(quote!("users", hooks), item));
+    let without = text(expand(quote!("users", hooks), item, false));
     assert!(with.contains(&behavior), "{with}");
     assert_eq!(with.replace(&behavior, ""), without);
 }
@@ -467,8 +514,9 @@ fn conditions_of_fields_are_carried() {
         }
     });
     let condition = text(quote!(#[cfg(unix)]));
-    // The two fields; the variant, its join and two `Related`; `SoftDelete` and `find_not_deleted`.
-    assert_eq!(output.matches(&condition).count(), 8, "{output}");
+    // The two fields, their checks and their constants; the variant, its join and two `Related`; `SoftDelete` and
+    // `find_not_deleted`.
+    assert_eq!(output.matches(&condition).count(), 12, "{output}");
 }
 
 /// A `#[cfg]` on the struct is on everything that it becomes.
@@ -502,6 +550,7 @@ fn errors_are_reported_together() {
                 pub name: super::Name,
             }
         },
+        false,
     ));
     assert_eq!(output.matches("compile_error").count(), 4, "{output}");
     let plain = quote! {

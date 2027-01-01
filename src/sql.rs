@@ -169,7 +169,6 @@ fn fits(kind: &ArrayType, element: &Value) -> bool {
         ArrayType::Decimal => is!(Decimal),
         #[cfg(feature = "with-bigdecimal")]
         ArrayType::BigDecimal => is!(BigDecimal),
-        #[cfg(feature = "with-json")]
         ArrayType::Json => is!(Json),
         // There is no other kind when every feature that adds one is one of this crate.
         #[allow(unreachable_patterns)]

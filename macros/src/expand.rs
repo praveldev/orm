@@ -9,6 +9,7 @@ use syn::{
 
 use crate::{
     errors::Errors,
+    json::OF_INTERFACE,
     names,
     parse::{self, DeleteDate, Entity, Relation},
 };
@@ -16,8 +17,9 @@ use crate::{
 /// The derives that every row has.
 const ALWAYS: [&str; 4] = ["Clone", "Debug", "PartialEq", "DeriveEntityModel"];
 
-/// Expands `#[entity]`. With an error, the struct is written without what needs the macro, so that its name exists.
-pub fn expand(arguments: TokenStream, item: TokenStream) -> TokenStream {
+/// Expands `#[entity]`. `with_openapi` tells whether the row gets a schema. With an error, the struct is written
+/// without what needs the macro, so that its name exists.
+pub fn expand(arguments: TokenStream, item: TokenStream, with_openapi: bool) -> TokenStream {
     let mut errors = Errors::default();
     let mut row = match syn::parse2::<Item>(item.clone()) {
         Ok(Item::Struct(row)) => row,
@@ -32,7 +34,7 @@ pub fn expand(arguments: TokenStream, item: TokenStream) -> TokenStream {
     let mut plain = row.clone();
     let entity = parse::read(arguments, &mut row, &mut errors);
     if errors.is_empty() {
-        return write(row, &entity);
+        return write(row, &entity, with_openapi);
     }
     // The derives stay, so that their attributes on fields are known and only one with a typing error is not.
     let attributes = std::mem::take(&mut plain.attrs);
@@ -55,7 +57,7 @@ fn is_plain(attribute: &Attribute) -> bool {
     ];
     // A `#[cfg_attr]` can have one of them inside.
     let is_conditional = attribute.path().is_ident("cfg_attr");
-    !OURS.iter().any(|name| {
+    !OURS.iter().chain(&OF_INTERFACE).any(|name| {
         attribute.path().is_ident(name) || is_conditional && parse::mentions(attribute, name)
     })
 }
@@ -79,7 +81,7 @@ fn without_known_derives(attributes: impl Iterator<Item = Attribute>) -> Vec<Att
 }
 
 /// Writes everything for a struct without mistakes.
-fn write(mut row: ItemStruct, entity: &Entity) -> TokenStream {
+fn write(mut row: ItemStruct, entity: &Entity, with_openapi: bool) -> TokenStream {
     let name = row.ident.clone();
     let module = names::module(&name);
     let outside = row.vis.clone();
@@ -89,13 +91,14 @@ fn write(mut row: ItemStruct, entity: &Entity) -> TokenStream {
         .attrs
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("cfg"));
-    row.attrs = row_attributes(attributes, &name, entity);
+    row.attrs = row_attributes(attributes, &name, entity, with_openapi);
     row.ident = Ident::new("Model", name.span());
     row.vis = inside.clone();
     for field in &mut row.fields {
         field.vis = names::deeper_visibility(&field.vis);
         field.ty = Type::Verbatim(names::deeper(field.ty.to_token_stream()));
     }
+    let checks = entity.json.checks(&row);
     let relations = write_relations(entity, &name, &inside);
     let soft_delete = entity
         .delete_date
@@ -108,6 +111,7 @@ fn write(mut row: ItemStruct, entity: &Entity) -> TokenStream {
                 }
             }
         });
+    let constants = entity.constants.iter().map(|one| one.write(&inside));
     let hooks =
         (!entity.hooks).then(|| quote!(impl sea_orm::ActiveModelBehavior for ActiveModel {}));
     let queries = write_queries(entity, &inside);
@@ -127,7 +131,9 @@ fn write(mut row: ItemStruct, entity: &Entity) -> TokenStream {
         #[allow(unused_imports)]
         use ::std::result::Result;
 
+        #checks
         #row
+        #(#constants)*
         #relations
         #soft_delete
         #hooks
@@ -154,8 +160,14 @@ fn write(mut row: ItemStruct, entity: &Entity) -> TokenStream {
     }
 }
 
-/// Returns the attributes of the row: the comment, the derives and the table, and then what else the user wrote.
-fn row_attributes(attributes: Vec<Attribute>, name: &Ident, entity: &Entity) -> Vec<Attribute> {
+/// Returns the attributes of the row: the comment, how it is written as JSON, the derives and the table, and then what
+/// else the user wrote.
+fn row_attributes(
+    attributes: Vec<Attribute>,
+    name: &Ident,
+    entity: &Entity,
+    with_openapi: bool,
+) -> Vec<Attribute> {
     let table = &entity.table;
     let mut settings = quote!(table_name = #table);
     let (mut output, others): (Vec<_>, Vec<_>) = attributes
@@ -165,7 +177,12 @@ fn row_attributes(attributes: Vec<Attribute>, name: &Ident, entity: &Entity) -> 
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("sea_orm"));
     settings.extend(of_table.iter().filter_map(more_settings));
-    let schema_names = write_schema_names(&others, name);
+    let schema_names = write_schema_names(
+        &others,
+        name,
+        entity.json.writes_schema(&others, with_openapi),
+    );
+    output.extend(entity.json.attribute(&others, with_openapi));
     output.push(parse_quote!(#[derive(Clone, Debug, PartialEq, sea_orm::DeriveEntityModel)]));
     output.push(parse_quote!(#[sea_orm(#settings)]));
     output.extend(without_known_derives(others.into_iter()));
@@ -173,15 +190,17 @@ fn row_attributes(attributes: Vec<Attribute>, name: &Ident, entity: &Entity) -> 
     output
 }
 
-/// Gives the schema of an OpenAPI document the name of the struct, under the condition of the `derive(JsonSchema)` or the
-/// `#[dto]` that writes it. Otherwise every table is called `Model` there. Nothing is written when the user gives a name.
-fn write_schema_names(attributes: &[Attribute], name: &Ident) -> Vec<Attribute> {
+/// Gives the schema of an OpenAPI document the name of the struct, under the condition of the `derive(JsonSchema)` or
+/// the
+/// `#[dto]` that writes it, and always when this macro does (`is_ours`). Otherwise every table is
+/// called `Model` there. Nothing is written when the user gives a name.
+fn write_schema_names(attributes: &[Attribute], name: &Ident, is_ours: bool) -> Vec<Attribute> {
     let name = name.unraw().to_string();
     // `#[dto]` knows `#[schemars]` only with a feature that is not visible here. It always derives serde, whose name
     // schemars takes too, and which JSON does not contain.
     let of_dto = quote!(serde(rename = #name));
     let of_derive = quote!(schemars(rename = #name));
-    let (mut dto, mut derive) = (false, false);
+    let (mut dto, mut derive) = (false, is_ours);
     let mut conditional = Vec::new();
     for attribute in attributes {
         let mut metas = vec![attribute.meta.clone()];
@@ -359,21 +378,30 @@ fn write_queries(entity: &Entity, visibility: &syn::Visibility) -> TokenStream {
             }
         });
     // Unlike `find` of TypeORM, these do not look at the delete date.
-    let (all, one) = match &entity.delete_date {
+    let (matching, all, one) = match &entity.delete_date {
         Some(_) => (
-            " Starts a query for the rows of the table, deleted ones too: `find_not_deleted` leaves them out.",
+            " Starts a query for the rows that match, deleted ones too: `find_not_deleted` leaves them out.",
+            " Starts a query for every row of the table, deleted ones too: `find_not_deleted` leaves them out.",
             " Starts a query for the row with this primary key, also when it is deleted.",
         ),
         None => (
-            " Starts a query for the rows of the table.",
+            " Starts a query for the rows that match.",
+            " Starts a query for every row of the table.",
             " Starts a query for the row with this primary key.",
         ),
     };
     quote! {
         #[allow(dead_code)]
         impl Model {
+            #[doc = #matching]
+            #visibility fn find(
+                condition: impl sea_orm::sea_query::IntoCondition,
+            ) -> sea_orm::Select<Entity> {
+                sea_orm::QueryFilter::filter(<Entity as EntityTrait>::find(), condition)
+            }
+
             #[doc = #all]
-            #visibility fn find() -> sea_orm::Select<Entity> {
+            #visibility fn find_all() -> sea_orm::Select<Entity> {
                 <Entity as EntityTrait>::find()
             }
 

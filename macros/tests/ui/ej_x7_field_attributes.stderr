@@ -1,0 +1,11 @@
+error: `#[expose]` takes the name in the JSON: `#[expose(name = "firstName")]`. A field is written without it
+  --> tests/ui/ej_x7_field_attributes.rs:10:5
+   |
+10 |     #[expose("label")]
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `#[exclude]` cannot be inside `#[cfg_attr]`: write the field twice, each under its own `#[cfg]`, or derive the traits of serde by hand
+  --> tests/ui/ej_x7_field_attributes.rs:12:23
+   |
+12 |     #[cfg_attr(all(), exclude)]
+   |                       ^^^^^^^

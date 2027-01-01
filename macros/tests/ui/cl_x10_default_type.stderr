@@ -1,0 +1,23 @@
+error: the default of `bool` is `true` or `false`
+  --> tests/ui/cl_x10_default_type.rs:10:24
+   |
+10 |     #[column(default = 1)]
+   |                        ^
+
+error: the default of `i64` is a whole number
+  --> tests/ui/cl_x10_default_type.rs:12:24
+   |
+12 |     #[column(default = 1.5)]
+   |                        ^^^
+
+error: the default of `f64` is a number
+  --> tests/ui/cl_x10_default_type.rs:14:24
+   |
+14 |     #[column(default = "0")]
+   |                        ^^^
+
+error: the default of `String` is a text
+  --> tests/ui/cl_x10_default_type.rs:16:24
+   |
+16 |     #[column(default = 0)]
+   |                        ^

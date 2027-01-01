@@ -1,0 +1,16 @@
+error[E0425]: cannot find value `Nmae` in module `user`
+  --> tests/ui/cc_x1_unknown_column.rs:15:30
+   |
+15 |     let _ = User::find(user::Nmae.eq("Ada"));
+   |                              ^^^^ not found in `user`
+   |
+note: similarly named constant `Name` defined here
+  --> tests/ui/cc_x1_unknown_column.rs:10:5
+   |
+10 |     name: String,
+   |     ^^^^
+help: a constant with a similar name exists
+   |
+15 -     let _ = User::find(user::Nmae.eq("Ada"));
+15 +     let _ = User::find(user::Name.eq("Ada"));
+   |

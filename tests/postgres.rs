@@ -71,7 +71,7 @@ async fn a_decrement_never_takes_more_than_there_is() {
     assert_eq!(taken, 5);
     assert_eq!(
         products
-            .find_one_by_or_fail(Condition::all())
+            .find_one_or_fail(Condition::all())
             .await
             .unwrap()
             .stock,
@@ -1106,4 +1106,103 @@ async fn a_renamed_referenced_column() {
 async fn names_that_postgres_cuts() {
     let (_tables, db) = server::fresh("DATABASE_URL", &KEYS).await;
     schema_commands::names_that_are_cut(db.connection()).await;
+}
+
+/// Entities whose columns have the settings of `#[column]`.
+#[cfg(feature = "migrations")]
+mod settings {
+    use pravel_orm::prelude::*;
+
+    /// One row.
+    #[entity("column_settings")]
+    pub struct Setting {
+        #[primary_key]
+        pub id: i64,
+        #[column(type = "varchar(40)")]
+        pub name: String,
+        #[column(type = "char(3)", default = "EUR")]
+        pub currency: String,
+        #[column(type = "text", default = "")]
+        pub notes: String,
+        #[column(type = "decimal(16, 4)", default = -1.5)]
+        pub price: Decimal,
+        #[column(type = "jsonb")]
+        pub details: Option<Json>,
+        #[column(default = now())]
+        pub created_at: ChronoDateTimeUtc,
+        #[column(default = CURRENT_TIMESTAMP)]
+        pub changed_at: ChronoDateTimeUtc,
+        #[column(default = sql("now() + interval '1 day'"))]
+        pub expires_at: ChronoDateTimeUtc,
+    }
+}
+
+/// CL1: `synchronize` makes the columns that `#[column]` describes, and a second start changes nothing.
+#[cfg(feature = "migrations")]
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn column_settings_reach_the_server() {
+    use sea_orm::{ActiveModelTrait, Set};
+    use settings::setting;
+
+    let (_tables, db) =
+        server::fresh("DATABASE_URL", &["DROP TABLE IF EXISTS column_settings"]).await;
+    let options = OrmOptions::new(server::url())
+        .retry_attempts(1)
+        .synchronize(|schema| schema.register(setting::Entity));
+    for _ in 0..2 {
+        Database::<ServerDb>::connect(&options).await.unwrap();
+    }
+    let columns: Vec<(String, String, Option<i32>, Option<String>)> = db
+        .query_tuples(
+            "SELECT column_name::text, data_type::text, character_maximum_length::int, column_default::text \
+             FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'column_settings' \
+             ORDER BY ordinal_position",
+            [],
+        )
+        .await
+        .unwrap();
+    let time = "timestamp with time zone";
+    let expected = [
+        ("name", "character varying", Some(40), None),
+        ("currency", "character", Some(3), Some("'EUR'::bpchar")),
+        ("notes", "text", None, Some("''::text")),
+        ("price", "numeric", None, Some("'-1.5'::numeric")),
+        ("details", "jsonb", None, None),
+        ("created_at", time, None, Some("now()")),
+        ("changed_at", time, None, Some("CURRENT_TIMESTAMP")),
+        (
+            "expires_at",
+            time,
+            None,
+            Some("(now() + '1 day'::interval)"),
+        ),
+    ];
+    let found: Vec<_> = columns
+        .iter()
+        .skip(1)
+        .map(|(name, kind, length, default)| {
+            (name.as_str(), kind.as_str(), *length, default.as_deref())
+        })
+        .collect();
+    assert_eq!(found, expected);
+    let digits: (i32, i32) = db
+        .query_one_tuple(
+            "SELECT numeric_precision::int, numeric_scale::int FROM information_schema.columns \
+             WHERE table_schema = 'public' AND table_name = 'column_settings' AND column_name = 'price'",
+            [],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(digits, (16, 4));
+
+    let row = |name: String| setting::ActiveModel {
+        name: Set(name),
+        ..Default::default()
+    };
+    let first = row("a".to_owned()).insert(db.connection()).await.unwrap();
+    let second = row("b".to_owned()).insert(db.connection()).await.unwrap();
+    assert!(first.created_at < second.created_at);
+    assert!(row("x".repeat(41)).insert(db.connection()).await.is_err());
 }

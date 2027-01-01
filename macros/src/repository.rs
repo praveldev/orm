@@ -11,6 +11,15 @@ use syn::{
 
 use crate::{errors::Errors, names, receiver::add_receiver};
 
+/// The lifecycle hooks. In the block of a repository they would be called for a transaction too.
+const LIFECYCLE: [&str; 5] = [
+    "on_module_init",
+    "on_application_bootstrap",
+    "on_module_destroy",
+    "before_application_shutdown",
+    "on_application_shutdown",
+];
+
 /// What the arguments say.
 struct Arguments {
     /// The row or the entity.
@@ -63,7 +72,9 @@ pub fn expand(arguments: TokenStream, item: TokenStream) -> TokenStream {
         return quote!(#errors);
     };
     check_attributes(&mut block, &mut errors);
-    block.items.retain(|item| check_item(item, &mut errors));
+    block
+        .items
+        .retain(|item| check_item(item, &name, &mut errors));
     let class = match arguments {
         Some(arguments) if is_plain => write(block, &name, &arguments),
         _ => write_stand_in(&block, &name),
@@ -166,8 +177,8 @@ fn check_attributes(block: &mut ItemImpl, errors: &mut Errors) {
     });
 }
 
-/// Tells whether an item of the block stays, and reports one that does not.
-fn check_item(item: &ImplItem, errors: &mut Errors) -> bool {
+/// Tells whether an item of the block of `class` stays, and reports one that does not.
+fn check_item(item: &ImplItem, class: &Ident, errors: &mut Errors) -> bool {
     let (signature, has_body) = match item {
         ImplItem::Fn(method) => (method.sig.clone(), true),
         // This is how syn gives a function without a body. Anything else is left to the compiler.
@@ -178,11 +189,16 @@ fn check_item(item: &ImplItem, errors: &mut Errors) -> bool {
         _ => return true,
     };
     let name = &signature.ident;
-    let message = if name == "constructor" || name == "new" {
+    let message = if LIFECYCLE.iter().any(|hook| name == hook) {
+        format!(
+            "write a lifecycle hook in a block of its own: `#[injectable] impl {class} {{ async fn {name}() .. }}`"
+        )
+    } else if name == "constructor" || name == "new" {
         "a repository has no other dependencies, because they would stay outside its transactions. Take them and this \
          repository in a service"
+            .to_owned()
     } else if !has_body {
-        "a method of a repository has a body: no query is derived from its name"
+        "a method of a repository has a body: no query is derived from its name".to_owned()
     } else {
         return true;
     };
@@ -294,7 +310,8 @@ fn write(mut block: ItemImpl, name: &Ident, arguments: &Arguments) -> TokenStrea
     }
 }
 
-/// Writes an empty class for a block with a mistake, so that modules and constructors that name it have no second error.
+/// Writes an empty class for a block with a mistake, so that modules and constructors that name it have no second
+/// error.
 fn write_stand_in(block: &ItemImpl, name: &Ident) -> TokenStream {
     let shared = shared_attributes(block);
     let docs = block

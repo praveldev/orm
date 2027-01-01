@@ -1,0 +1,71 @@
+error: `name` takes a text: `name = ".."`
+  --> tests/ui/cl_x4_values.rs:10:14
+   |
+10 |     #[column(name)]
+   |              ^^^^
+
+error: `name` takes a text: `name = ".."`
+  --> tests/ui/cl_x4_values.rs:12:21
+   |
+12 |     #[column(name = 1)]
+   |                     ^
+
+error: `name` takes a text: `name = ".."`
+  --> tests/ui/cl_x4_values.rs:14:21
+   |
+14 |     #[column(name = "")]
+   |                     ^^
+
+error: `name` takes a text: `name = ".."`
+  --> tests/ui/cl_x4_values.rs:16:18
+   |
+16 |     #[column(name("a"))]
+   |                  ^^^^^
+
+error: `type` takes a text: `type = "text"`
+  --> tests/ui/cl_x4_values.rs:18:21
+   |
+18 |     #[column(type = text)]
+   |                     ^^^^
+
+error: `type` takes a text: `type = "text"`
+  --> tests/ui/cl_x4_values.rs:20:21
+   |
+20 |     #[column(type = "")]
+   |                     ^^
+
+error: `index` takes no value
+  --> tests/ui/cl_x4_values.rs:22:22
+   |
+22 |     #[column(index = true)]
+   |                      ^^^^
+
+error: `unique` takes the name of a group: `unique = "place"`. For one column, write `#[unique]`
+  --> tests/ui/cl_x4_values.rs:24:14
+   |
+24 |     #[column(unique)]
+   |              ^^^^^^
+
+error: `unique` takes the name of a group: `unique = "place"`. For one column, write `#[unique]`
+  --> tests/ui/cl_x4_values.rs:26:23
+   |
+26 |     #[column(unique = true)]
+   |                       ^^^^
+
+error: `comment` takes a text: `comment = ".."`
+  --> tests/ui/cl_x4_values.rs:28:24
+   |
+28 |     #[column(comment = ' ')]
+   |                        ^^^
+
+error: `renamed_from` takes a text: `renamed_from = ".."`
+  --> tests/ui/cl_x4_values.rs:30:14
+   |
+30 |     #[column(renamed_from =)]
+   |              ^^^^^^^^^^^^
+
+error: a default is a text, a number, `true` or `false`, or SQL: `now()`, `CURRENT_TIMESTAMP`, `sql("..")`
+  --> tests/ui/cl_x4_values.rs:32:14
+   |
+32 |     #[column(default)]
+   |              ^^^^^^^

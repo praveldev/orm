@@ -8,7 +8,7 @@ use syn::{
     punctuated::Punctuated, spanned::Spanned,
 };
 
-use crate::{errors::Errors, names};
+use crate::{column, constants::Constant, errors::Errors, json::Json, names};
 
 /// Where the attribute belongs.
 pub const PLACE: &str = "`#[entity]` goes on a struct with named fields: `struct User { .. }`";
@@ -40,12 +40,16 @@ pub struct Entity {
     pub table: LitStr,
     /// Whether the user writes `impl ActiveModelBehavior`.
     pub hooks: bool,
+    /// How the row is written as JSON.
+    pub json: Json,
     /// Whether a field is a primary key.
     has_key: bool,
     /// The field with `#[delete_date]`.
     pub delete_date: Option<DeleteDate>,
     /// The fields with `#[belongs_to]`.
     pub relations: Vec<Relation>,
+    /// The constants for the columns.
+    pub constants: Vec<Constant>,
 }
 
 /// A `#[delete_date]`.
@@ -78,7 +82,7 @@ pub struct Relation {
 
 /// Reads the declaration, and leaves in `row` only attributes that SeaORM and other derives know.
 pub fn read(arguments: TokenStream, row: &mut ItemStruct, errors: &mut Errors) -> Entity {
-    let mut entity = read_arguments(arguments, &row.ident, errors);
+    let mut entity = read_arguments(arguments, row, errors);
     let generics = &row.generics;
     let message = "a table has no generic parameters: remove them";
     if generics.lt_token.is_some() {
@@ -107,12 +111,13 @@ pub fn read(arguments: TokenStream, row: &mut ItemStruct, errors: &mut Errors) -
     entity
 }
 
-/// Reads the arguments of `#[entity]` on the struct `name`.
-fn read_arguments(arguments: TokenStream, name: &Ident, errors: &mut Errors) -> Entity {
-    let message =
-        "`#[entity]` takes the name of the table and `hooks`: `#[entity(\"users\", hooks)]`";
+/// Reads the arguments of `#[entity]` on the struct `row`, and what the row says about its JSON.
+fn read_arguments(arguments: TokenStream, row: &mut ItemStruct, errors: &mut Errors) -> Entity {
+    let message = "`#[entity]` takes the name of the table, and then `camel_case` and `hooks`: \
+                   `#[entity(\"users\", camel_case)]`";
     let mut table = None;
     let mut hooks = false;
+    let mut camel_case = None;
     for (index, argument) in split(arguments, message, errors).into_iter().enumerate() {
         match argument {
             Expr::Lit(ExprLit {
@@ -129,16 +134,23 @@ fn read_arguments(arguments: TokenStream, name: &Ident, errors: &mut Errors) -> 
                 table = Some(text);
             }
             Expr::Path(word) if word.path.is_ident("hooks") && !hooks => hooks = true,
+            Expr::Path(word) if word.path.is_ident("camel_case") && camel_case.is_none() => {
+                camel_case = word.path.get_ident().cloned();
+            }
             other => errors.push(other, message),
         }
     }
+    let json = Json::read(row, camel_case, errors);
+    let name = &row.ident;
     let default = || LitStr::new(&names::snake(&name.unraw().to_string()), name.span());
     Entity {
         table: table.unwrap_or_else(default),
         hooks,
+        json,
         has_key: false,
         delete_date: None,
         relations: Vec::new(),
+        constants: Vec::new(),
     }
 }
 
@@ -148,7 +160,7 @@ fn read_field(field: &mut Field, row: &Ident, entity: &mut Entity, errors: &mut 
         return;
     };
     // SeaORM would panic.
-    let Some(column) = names::column(&name) else {
+    let Some(variant) = names::column(&name) else {
         report_name(&name, errors);
         let is_key = |attribute: &Attribute| attribute.path().is_ident("primary_key");
         entity.has_key |= field.attrs.iter().any(is_key);
@@ -160,24 +172,26 @@ fn read_field(field: &mut Field, row: &Ident, entity: &mut Entity, errors: &mut 
         .filter(|attribute| attribute.path().is_ident("cfg"))
         .cloned()
         .collect();
+    entity
+        .constants
+        .extend(Constant::read(&name, &variant, &field.attrs));
+    // Read before the attributes of this crate become some of SeaORM.
+    let of_sea_orm = column::settings_of_sea_orm(&field.attrs);
+    let is_unique = of_sea_orm.iter().any(|setting| setting == "unique")
+        || field.attrs.iter().any(|one| one.path().is_ident("unique"));
+    let mut settings = Vec::new();
     let mut seen = Vec::new();
     for attribute in &mut field.attrs {
-        let of_sea_orm = attribute.path().is_ident("sea_orm");
+        let is_sea_orm = attribute.path().is_ident("sea_orm");
         let kind = match attribute.path().get_ident().map(Ident::to_string) {
-            Some(_) if of_sea_orm && mentions(attribute, "primary_key") => "primary_key".to_owned(),
+            Some(_) if is_sea_orm && mentions(attribute, "primary_key") => "primary_key".to_owned(),
             Some(kind) => kind,
             None => continue,
         };
         match kind.as_str() {
-            "primary_key" | "unique" | "delete_date" | "belongs_to" => {}
+            "primary_key" | "unique" | "delete_date" | "belongs_to" | "column" => {}
             "cfg_attr" => {
                 entity.has_key |= read_conditional(attribute, errors);
-                continue;
-            }
-            "column" => {
-                let message = "a field is a column without an attribute: remove `#[column]`, and write settings as \
-                               `#[sea_orm(column_name = \"..\", default_value = ..)]`";
-                errors.push(attribute, message);
                 continue;
             }
             _ => continue,
@@ -195,16 +209,22 @@ fn read_field(field: &mut Field, row: &Ident, entity: &mut Entity, errors: &mut 
                     *attribute = parse_quote_spanned!(span=> #[sea_orm(primary_key)]);
                 } else if is_not_generated(&arguments) {
                     *attribute = parse_quote_spanned!(span=> #[sea_orm(primary_key, #arguments)]);
-                } else if !of_sea_orm {
+                } else if !is_sea_orm {
                     let message = "`#[primary_key]` takes nothing or `auto_increment = false`";
                     errors.push(arguments, message);
                 }
             }
             "belongs_to" => {
-                if let Some(mut relation) = read_relation(&name, &column, attribute, errors) {
+                if let Some(mut relation) = read_relation(&name, &variant, attribute, errors) {
                     relation.conditions = conditions.clone();
                     check_relation(&relation, row, &field.ty, entity, errors);
                     entity.relations.push(relation);
+                }
+            }
+            "column" => {
+                settings = column::read(&attribute.meta, &field.ty, errors);
+                if let Some(written) = column::write(&settings) {
+                    *attribute = parse_quote_spanned!(span=> #[sea_orm(#written)]);
                 }
             }
             _ => {
@@ -217,7 +237,7 @@ fn read_field(field: &mut Field, row: &Ident, entity: &mut Entity, errors: &mut 
                     errors.push(attribute, "a table has one `#[delete_date]`");
                 } else {
                     entity.delete_date = Some(DeleteDate {
-                        column: column.clone(),
+                        column: variant.clone(),
                         conditions: conditions.clone(),
                     });
                     check_delete_date(&field.ty, errors);
@@ -226,9 +246,13 @@ fn read_field(field: &mut Field, row: &Ident, entity: &mut Entity, errors: &mut 
         }
         seen.push(kind);
     }
+    column::compare(&settings, &of_sea_orm, is_unique, errors);
+    // A `#[column]` that is still there has no settings.
     field.attrs.retain(|attribute| {
         let path = attribute.path();
-        !path.is_ident("delete_date") && !path.is_ident("belongs_to")
+        !["delete_date", "belongs_to", "column"]
+            .iter()
+            .any(|name| path.is_ident(name))
     });
 }
 
@@ -236,7 +260,7 @@ fn read_field(field: &mut Field, row: &Ident, entity: &mut Entity, errors: &mut 
 fn report_name(name: &Ident, errors: &mut Errors) {
     let message = format!(
         "`{name}` gives no name for a variant of `Column`: begin it with a letter, and keep the name in the database \
-         with `#[sea_orm(column_name = \"..\")]`"
+         with `#[column(name = \"..\")]`"
     );
     errors.push(name, message);
 }
@@ -268,7 +292,13 @@ fn read_conditional(attribute: &Attribute, errors: &mut Errors) -> bool {
         let path = meta.path();
         has_key |= path.is_ident("primary_key")
             || path.is_ident("sea_orm") && contains(arguments_of(meta), "primary_key");
-        for name in ["primary_key", "unique", "delete_date", "belongs_to"] {
+        for name in [
+            "primary_key",
+            "unique",
+            "delete_date",
+            "belongs_to",
+            "column",
+        ] {
             if path.is_ident(name) {
                 let message = format!(
                     "`#[{name}]` cannot be inside `#[cfg_attr]`: write the field twice, each under its own `#[cfg]`, \
@@ -450,7 +480,7 @@ fn is_not_generated(arguments: &TokenStream) -> bool {
 
 /// Returns what is inside `Option<..>`, or `None` for another type. SeaORM looks for this text too, so a longer path
 /// does not count.
-fn inside_option(ty: &Type) -> Option<TokenStream> {
+pub fn inside_option(ty: &Type) -> Option<TokenStream> {
     match ty {
         // What `$ty:ty` of a `macro_rules!` becomes.
         Type::Group(group) => inside_option(&group.elem),

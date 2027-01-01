@@ -200,7 +200,7 @@ async fn renamed_from_renames_a_column() {
     let (_folder, db) = change("sync-renamed", plain, &[], |s| s.register(renamed::Entity))
         .await
         .unwrap();
-    let rows = db.repository::<renamed::Entity>().find().await.unwrap();
+    let rows = db.repository::<renamed::Entity>().find_all().await.unwrap();
     assert_eq!(rows.first().unwrap().title, "Ada");
 }
 
@@ -215,7 +215,7 @@ async fn new_columns_of_a_table_with_rows() {
     .unwrap();
     let rows = db
         .repository::<with_default::Entity>()
-        .find()
+        .find_all()
         .await
         .unwrap();
     assert_eq!(rows.first().unwrap().age, 7);
@@ -363,6 +363,7 @@ async fn a_taken_index_name_stops_the_start() {
         let error = start(&url, |s| s.register(clash::Entity)).await.err();
         let error = error.unwrap();
         assert!(error.contains("`idx-people-mail`"), "{error}");
+        assert!(error.contains("the group `unique = \"..\"`"), "{error}");
     }
 }
 
